@@ -1,0 +1,20 @@
+[package]
+name = "phlegethon-load"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Staged CPU and GPU load test with temperature cut-offs"
+
+[dependencies]
+phlegethon-core.workspace = true
+phlegethon-sensors.workspace = true
+anyhow.workspace = true
+jiff.workspace = true
+libc.workspace = true
+libloading.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

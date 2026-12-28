@@ -1,0 +1,268 @@
+use super::*;
+use crate::{Launcher, weather::Weather};
+use axum::body::{Body, to_bytes};
+use phlegethon_core::{
+    config::{Config, Location},
+    db::open_writer,
+    paths::DataDir,
+    testlog,
+};
+use std::{
+    fs::File,
+    path::Path,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tower::ServiceExt;
+
+#[derive(Default)]
+struct Fake {
+    active: AtomicBool,
+    calls: Mutex<Vec<&'static str>>,
+}
+
+struct Shared(Arc<Fake>);
+
+impl Launcher for Shared {
+    fn active(&self) -> bool {
+        self.0.active.load(Ordering::SeqCst)
+    }
+    fn start(&self) -> Result<(), String> {
+        self.0.calls.lock().unwrap().push("start");
+        self.0.active.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+    fn stop(&self) -> Result<(), String> {
+        self.0.calls.lock().unwrap().push("stop");
+        self.0.active.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+pub(crate) struct Fixture {
+    pub app: Arc<App>,
+    launcher: Arc<Fake>,
+    _dir: tempfile::TempDir,
+}
+
+/// Empty data. With a place, the weather address refuses connections: no test reaches the network.
+pub(crate) fn fixture(place: bool) -> Fixture {
+    with(place, true)
+}
+
+fn with(place: bool, allow_test: bool) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let data = DataDir::new(dir.path());
+    let location =
+        Location { city: "Exemplo".into(), latitude: -1.5, longitude: 2.25, timezone: "America/Sao_Paulo".into() };
+    let config = Config { location: place.then_some(location), ..Config::default() };
+    let launcher = Arc::new(Fake::default());
+    let mut app = App::new(&data, &config, allow_test, Box::new(Shared(launcher.clone()))).unwrap();
+    let real = &mut Arc::get_mut(&mut app).unwrap().real;
+    real.weather = Weather::new(data.weather(), config.location, real.tz.clone()).served_by("http://127.0.0.1:9");
+    Fixture { app, launcher, _dir: dir }
+}
+
+impl Fixture {
+    async fn send(&self, method: &str, path: &str, headers: &[(&str, &str)]) -> (StatusCode, String, HeaderMap) {
+        let mut request = Request::builder().method(method).uri(path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = router(self.app.clone()).oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        let (parts, body) = response.into_parts();
+        let body = to_bytes(body, usize::MAX).await.unwrap();
+        (parts.status, String::from_utf8_lossy(&body).into(), parts.headers)
+    }
+
+    async fn get(&self, path: &str) -> (StatusCode, String) {
+        let (status, body, _) = self.send("GET", path, &[("host", "127.0.0.1:8766")]).await;
+        (status, body)
+    }
+
+    async fn json(&self, path: &str) -> serde_json::Value {
+        let (status, body) = self.get(path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        serde_json::from_str(&body).unwrap()
+    }
+
+    fn calls(&self) -> Vec<&'static str> {
+        self.launcher.calls.lock().unwrap().clone()
+    }
+}
+
+fn write_log(data: &DataDir, id: &str, cpu: i32) {
+    std::fs::create_dir_all(data.logs()).unwrap();
+    let mut text = format!("{}\n", testlog::HEADER);
+    for i in 0..20 {
+        text += &format!("2026-03-10 10:00:{i:02},cpu,{cpu},40,50,12.5,8,Not Active,30\n");
+    }
+    std::fs::write(data.logs().join(testlog::file_name(id)), text + "# CONCLUIDO | picos\n").unwrap();
+}
+
+const PANEL: [(&str, &str); 3] = [("host", "localhost:8766"), ("x-painel", "1"), ("origin", "http://localhost:8766")];
+
+#[tokio::test]
+async fn only_local_hosts_are_answered() {
+    let f = fixture(false);
+    for host in ["localhost", "localhost:8766", "127.0.0.1", "127.0.0.1:1"] {
+        assert_eq!(f.send("GET", "/api/teste", &[("host", host)]).await.0, StatusCode::OK, "{host}");
+    }
+    for host in [
+        "evil.example",
+        "localhost.evil.example",
+        "127.0.0.1.evil.example:8766",
+        "localhost:80a",
+        "localhost:",
+        "[::1]",
+        "",
+    ] {
+        for path in ["/", "/api/teste", "/api/dias"] {
+            let (status, body, _) = f.send("GET", path, &[("host", host)]).await;
+            assert_eq!((status, body.as_str()), (StatusCode::FORBIDDEN, "host recusado"), "{host} {path}");
+        }
+    }
+    assert_eq!(f.send("GET", "/", &[]).await.0, StatusCode::FORBIDDEN);
+    let two = [("host", "localhost"), ("host", "evil.example")];
+    assert_eq!(f.send("GET", "/", &two).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn starting_and_stopping_need_every_condition() {
+    let f = fixture(false);
+    let [host, panel, origin] = PANEL;
+    for route in ["/api/teste/iniciar", "/api/teste/parar"] {
+        let demo = format!("{route}?demo=1");
+        for (why, method, path, headers) in [
+            ("not a POST", "GET", route, vec![host, panel, origin]),
+            ("not a POST", "PUT", route, vec![host, panel, origin]),
+            ("no X-Painel", "POST", route, vec![host, origin]),
+            ("wrong X-Painel", "POST", route, vec![host, ("x-painel", "0"), origin]),
+            ("other site", "POST", route, vec![host, panel, ("origin", "http://evil.example")]),
+            ("other port", "POST", route, vec![host, panel, ("origin", "http://localhost:3000")]),
+            ("other scheme", "POST", route, vec![host, panel, ("origin", "https://localhost:8766")]),
+            ("opaque origin", "POST", route, vec![host, panel, ("origin", "null")]),
+            ("simulated data", "POST", demo.as_str(), PANEL.to_vec()),
+        ] {
+            let (status, body, _) = f.send(method, path, &headers).await;
+            assert_eq!((status, body.as_str()), (StatusCode::FORBIDDEN, "pedido recusado"), "{why}: {route}");
+        }
+    }
+    let locked = with(false, false);
+    for route in ["/api/teste/iniciar", "/api/teste/parar"] {
+        let (status, body, _) = locked.send("POST", route, &PANEL).await;
+        assert_eq!((status, body.as_str()), (StatusCode::FORBIDDEN, "Teste desativado nesta sessão do painel."));
+    }
+    assert!(f.calls().is_empty() && locked.calls().is_empty());
+    let state = locked.json("/api/teste").await;
+    assert_eq!(state["permitido"], false);
+    assert!(state["motivo"].is_string());
+}
+
+#[tokio::test]
+async fn one_test_at_a_time() {
+    let f = fixture(false);
+    let post = async |route: &str| {
+        let (status, body, _) = f.send("POST", route, &PANEL).await;
+        (status.as_u16(), body)
+    };
+    assert_eq!(post("/api/teste/parar").await, (409, "Nenhum teste em andamento.".into()));
+    assert_eq!(post("/api/teste/iniciar").await, (200, "{\"ok\":true}".into()));
+    assert_eq!(f.json("/api/teste").await["rodando"], true);
+    assert_eq!(post("/api/teste/iniciar").await, (409, "Já existe um teste em andamento.".into()));
+    assert_eq!(post("/api/teste/parar").await, (200, "{\"ok\":true}".into()));
+    assert_eq!(f.calls(), ["start", "stop"]);
+
+    // Started from a terminal: only the lock tells.
+    let lock = File::create(f.app.real.data.test_lock()).unwrap();
+    lock.lock().unwrap();
+    write_log(&f.app.real.data, "20260310-100000", 70);
+    let state = f.json("/api/teste").await;
+    assert_eq!(
+        (&state["rodando"], &state["id"], &state["fase"]),
+        (&true.into(), &"20260310-100000".into(), &"cpu".into())
+    );
+    assert_eq!(post("/api/teste/iniciar").await.0, 409);
+    assert!(post("/api/teste/parar").await.1.contains("terminal"));
+    assert_eq!(f.calls(), ["start", "stop"]);
+}
+
+#[tokio::test]
+async fn an_open_game_is_reported() {
+    let f = fixture(false);
+    assert_eq!(f.json("/api/teste").await["jogoAberto"], serde_json::Value::Null);
+    let db = open_writer(&f.app.real.data.database()).unwrap();
+    let now = time::now();
+    db.execute("insert into aberto values(?,?,'Antigo'),(?,?,'Jogo')", [now - 900, now - 600, now - 90, now - 5])
+        .unwrap();
+    assert_eq!(f.json("/api/teste").await["jogoAberto"], "Jogo");
+}
+
+#[tokio::test]
+async fn simulated_and_real_data_do_not_mix() {
+    let f = fixture(false);
+    write_log(&f.app.real.data, "20260310-100000", 70);
+    write_log(&f.app.demo.data, "20260311-100000", 60);
+    std::fs::create_dir_all(f.app.demo.data.weather()).unwrap();
+    let hourly = serde_json::json!({ "temperature_2m": vec![21; 24] });
+    let weather = serde_json::json!({ "obtido": 0, "fonte": "simulado", "hourly": hourly }).to_string();
+    std::fs::write(f.app.demo.data.weather().join("2026-03-10.json"), weather).unwrap();
+
+    let (real, demo) = (f.json("/api/rodadas").await, f.json("/api/rodadas?demo=1").await);
+    assert_eq!((real["rodadas"].as_array().unwrap().len(), &real["rodadas"][0]["id"]), (1, &"20260310-100000".into()));
+    assert_eq!((demo["rodadas"].as_array().unwrap().len(), &demo["rodadas"][0]["id"]), (1, &"20260311-100000".into()));
+    assert_eq!(real["rodadas"][0]["clima"], serde_json::Value::Null);
+    assert_eq!(demo["rodadas"][0]["clima"]["fonte"], "simulado");
+    assert_eq!((&real["local"], &real["climaAgora"]), (&serde_json::Value::Null, &serde_json::Value::Null));
+    assert_eq!(f.get("/api/rodada?id=20260310-100000&demo=1").await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn ids_and_dates_cannot_reach_other_files() {
+    let f = fixture(false);
+    write_log(&f.app.real.data, "20260310-100000", 70);
+    std::fs::write(f.app.real.data.root().join("log-20260310-100001.csv"), "2026-03-10 10:00:00,cpu,1,1,1,1,1,x\n")
+        .unwrap();
+    assert!(Path::new(&f.app.real.data.logs()).is_dir());
+    for id in
+        ["", "x", "..%2Flog-20260310-100001", "../log-20260310-100001", "20260310-100001", "%00", "20260310-100000%00"]
+    {
+        assert_eq!(f.get(&format!("/api/rodada?id={id}")).await.0, StatusCode::NOT_FOUND, "{id}");
+        let pair = format!("/api/comparar?de=20260310-100000&para={id}");
+        assert_eq!(f.get(&pair).await.0, StatusCode::NOT_FOUND, "{id}");
+        assert_eq!(f.get(&format!("/api/dia?data={id}")).await.0, StatusCode::NOT_FOUND, "{id}");
+    }
+    assert_eq!(f.json("/api/rodada?id=20260310-100000").await["resumo"]["status"], "concluido");
+}
+
+#[tokio::test]
+async fn empty_data_and_unknown_routes() {
+    let f = fixture(true);
+    assert_eq!(f.json("/api/dias").await, serde_json::json!([]));
+    assert_eq!(f.json("/api/agora").await, serde_json::Value::Null);
+    let runs = f.json("/api/rodadas").await;
+    assert_eq!((&runs["local"]["cidade"], &runs["rodadas"]), (&"Exemplo".into(), &serde_json::json!([])));
+    assert_eq!(runs["fases"][5], serde_json::json!(["cpu+gpu", 600]));
+    assert_eq!(f.get("/api/nada").await, (StatusCode::NOT_FOUND, "rota inexistente".into()));
+    write_log(&f.app.real.data, "20260310-100000", 70);
+    std::fs::write(f.app.real.data.logs().join("log-20260310-110000.csv"), testlog::HEADER).unwrap();
+    assert_eq!(f.json("/api/rodada?id=20260310-110000").await["resumo"], serde_json::Value::Null);
+    let pair = "/api/comparar?de=20260310-100000&para=20260310-110000";
+    assert_eq!(f.get(pair).await, (StatusCode::UNPROCESSABLE_ENTITY, "rodada vazia".into()));
+}
+
+#[tokio::test]
+async fn every_answer_carries_the_security_headers() {
+    let f = fixture(false);
+    for (path, host) in
+        [("/", "localhost"), ("/api/teste", "localhost"), ("/api/nada", "localhost"), ("/", "evil.example")]
+    {
+        let (_, _, headers) = f.send("GET", path, &[("host", host)]).await;
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff", "{path}");
+        let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        assert!(csp.starts_with("default-src 'self'; ") && !csp.contains("script-src"), "{path}");
+        assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+}

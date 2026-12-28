@@ -1,0 +1,16 @@
+name: Feature request
+description: Propose a new capability or a change in behavior.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you want to know about your machine, and why the panel and the load test do not answer it today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The reading, screen, command or behavior you have in mind, if any.

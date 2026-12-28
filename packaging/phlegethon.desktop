@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Phlegethon
+GenericName=Machine health
+GenericName[pt_BR]=Saúde da máquina
+Comment=Temperatures, use by day and load test
+Comment[pt_BR]=Temperaturas, uso por dia e teste de carga
+Exec=@BIN@ open
+Icon=phlegethon
+Terminal=false
+Categories=System;Monitor;
+Keywords=temperature;stress;load;monitor;sensors;temperatura;teste;carga;sensores;
+Actions=test;
+
+[Desktop Action test]
+Name=Run the load test
+Name[pt_BR]=Fazer teste de carga
+Exec=@BIN@ open --test

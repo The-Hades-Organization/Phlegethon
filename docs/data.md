@@ -1,0 +1,73 @@
+# Data
+
+What Phlegethon records, where it keeps it and what leaves the machine.
+
+## What is recorded
+
+| Data | Source | When |
+|---|---|---|
+| CPU temperature, use and clock, APU power | hwmon, `/proc`, cpufreq | Every 5 s, or 2 s under load |
+| GPU temperature, use, power, clock, memory, fan, reasons for a lower clock | NVML | Same |
+| SSD temperature, read and write rates | hwmon, `/proc/diskstats` | Same |
+| RAM and swap in use | `/proc/meminfo` | Same |
+| Boots, and whether each one ended cleanly | Boot id, and whether the collector was told to stop | Each boot |
+| Serious kernel errors (GPU, disk, filesystem, memory) | `journalctl -k` | When they appear |
+| Steam games that are open: app id, name, start and end | The process that Steam keeps while a game runs, and the Steam library | Every 30 s |
+| App in focus: window class, category, start and end | Hyprland's event socket | When the focus changes |
+
+Window titles, visited sites, keys and screen content are never recorded. Hyprland sends the title together with the window class, and the collector drops it before anything else sees it.
+
+A boot that did not end cleanly means that the machine froze, lost power, or that the collector was killed. The data does not tell which.
+
+## Where it is
+
+Everything is under `~/.local/share/phlegethon`, or `PHLEGETHON_DATA` if you set it:
+
+| Path | Holds |
+|---|---|
+| `historico.db` | SQLite, in WAL mode. Each commit is synced to disk, so a freeze loses seconds, not the session |
+| `logs/log-YYYYMMDD-HHMMSS.csv` | One file for each load test |
+| `clima/YYYY-MM-DD.json` | Cache of the outdoor temperature |
+| `demo/` | The simulated week, with the same layout. It never mixes with the real data |
+
+## How much it takes
+
+The cap is 1000 MB (`storage.cap_mb`), with no time limit. Above it, the oldest raw samples are deleted. The per-minute summaries stay, and the panel reads those. The estimate for 12 hours a day is 200 to 470 MB a year, depending on how much of it is under load.
+
+## What leaves the machine
+
+Nothing, unless you set `[location]`. Then your machine asks [Open-Meteo](https://open-meteo.com/) for the hourly temperature of the coordinates and days that it needs, so Open-Meteo sees those coordinates and your IP address. Round the coordinates if that matters to you: a tenth of a degree is enough.
+
+The panel answers only on `127.0.0.1`.
+
+## Configuration
+
+`~/.config/phlegethon/config.toml`, or `PHLEGETHON_CONFIG`. Every key is optional, and an unknown key is an error:
+
+```toml
+[location]                 # without it, no outdoor temperature and no network
+city = "Lisbon"
+latitude = 38.7
+longitude = -9.1
+timezone = "Europe/Lisbon"
+
+[limits]                   # load-test cut-offs in °C: you can lower them, never raise them
+cpu_c = 90
+gpu_c = 90
+ssd_c = 80
+
+[storage]
+cap_mb = 1000
+
+[panel]
+port = 8766
+
+[focus]                    # which app is in focus, by window class
+enabled = true
+```
+
+Restart the services after a change:
+
+```sh
+systemctl --user restart phlegethon-coletor phlegethon
+```

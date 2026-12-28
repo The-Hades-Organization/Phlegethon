@@ -1,0 +1,36 @@
+# Architecture
+
+One binary, `phlegethon`, with a subcommand for each role. The collector and the panel are separate processes: the collector runs all day and stays small, and the panel starts when you open it.
+
+```
+sensors ──> collect ──> historico.db ──> serve ──> panel in the browser
+                                           ▲
+sensors ──> test ─────> logs/*.csv ────────┘
+```
+
+## Crates
+
+| Crate | Role |
+|---|---|
+| `crates/core` | What the others have to agree on: file locations, config, database schema, test phases and log format, local time |
+| `crates/sensors` | hwmon, `/proc` and NVML, read-only and without root. Behind the `Source` trait, so tests use a fake machine |
+| `crates/collector` | The continuous collector, the per-minute summaries, the size cap and the simulated week |
+| `crates/load` | The load test, its cut-offs and the CPU and GPU generators |
+| `crates/server` | The local API, the comparisons and the embedded panel |
+| `crates/cli` | The `phlegethon` binary, the per-user install and the menu entry |
+| `ui/` | The panel: React, TypeScript, shadcn/ui and React Bits. `ui/src/lib/tipos.ts` is the contract with `crates/server` |
+
+## Decisions
+
+- **The database schema and the log format are in Portuguese** and stay that way. They come from before the Rust version, and old histories have to open without a migration.
+- **The collector never deletes a summary.** The size cap removes raw samples only, and only those that already became a summary.
+- **A missing sensor is null, never zero.** A zero would lower an average and hide the problem.
+- **Generators are child processes.** The test can kill them whatever they are doing, and the kernel kills them if the test dies.
+- **The verdict is computed on the server**, in one place. The panel only shows it. Below 2 °C of difference, the verdict is "stable".
+- **Like is compared with like**: idle with idle, and an app with itself, with at least 5 measured minutes on each side. For games, only the minutes in focus count.
+
+## The API
+
+It listens on `127.0.0.1` only. A request with another host name is refused, so a site that points its own domain to your loopback address gets nothing. Starting and stopping the test needs `POST`, the same origin and the `X-Painel: 1` header, which another site cannot send without the browser asking first. The service that the install creates runs `serve --allow-test`; without that option, the panel cannot start a test.
+
+The test runs in its own systemd unit, `phlegethon-teste`, so that restarting the panel does not stop it.
