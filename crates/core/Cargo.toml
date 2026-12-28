@@ -1,0 +1,19 @@
+[package]
+name = "phlegethon-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Paths, config, database schema and test-log format shared by the Phlegethon crates"
+
+[dependencies]
+anyhow.workspace = true
+jiff.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

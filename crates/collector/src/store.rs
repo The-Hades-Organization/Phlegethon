@@ -1,0 +1,180 @@
+//! Everything that is written to `historico.db`.
+use crate::focus::{Tracker, category};
+use phlegethon_core::db::{self, COLUMNS, PEAKS};
+use phlegethon_sensors::Reading;
+use rusqlite::{Connection, OptionalExtension, params_from_iter};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::Path,
+};
+
+/// About one hour at one sample every 5 s, for when the database cannot be written.
+const QUEUE: usize = 720;
+const DAY: i64 = 86400;
+
+/// One row of `amostra`, with the values in the order of `COLUMNS`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sample {
+    ts: i64,
+    values: [Option<i64>; COLUMNS.len()],
+}
+
+impl Sample {
+    pub fn new(ts: i64, r: &Reading) -> Self {
+        let tenths = |v: Option<f64>| v.map(|v| (v * 10.0).round_ties_even() as i64);
+        let g = r.gpu;
+        let values = [
+            tenths(r.cpu_c),
+            tenths(r.cpu_use),
+            r.cpu_mhz,
+            tenths(r.apu_w),
+            g.map(|g| g.temp_c),
+            g.and_then(|g| g.use_pct),
+            tenths(g.and_then(|g| g.power_w)),
+            g.and_then(|g| g.clock_mhz),
+            g.and_then(|g| g.mem_mb),
+            g.and_then(|g| g.fan_pct),
+            g.and_then(|g| g.reasons).map(|b| b as i64),
+            tenths(r.ssd_c),
+            r.ssd_read_kbs,
+            r.ssd_written_kbs,
+            r.ram_mb,
+            r.swap_mb,
+        ];
+        Self { ts, values }
+    }
+}
+
+pub struct Store {
+    db: Connection,
+    boot_id: String,
+    boot: i64,
+    queue: VecDeque<Sample>,
+}
+
+impl Store {
+    pub fn open(file: &Path, boot_id: &str, boot_time: i64, now: i64) -> rusqlite::Result<Self> {
+        let mut db = db::open_writer(file)?;
+        let tx = db.transaction()?;
+        // A boot that never got its end mark froze, lost power, or lost its collector.
+        tx.execute("update boot set fim='abrupto' where fim is null and id<>?", [boot_id])?;
+        tx.execute(
+            "insert into boot(id,inicio,ultimo) values(?,?,?) on conflict(id) do update set fim=null",
+            (boot_id, boot_time, now),
+        )?;
+        let boot = tx.query_row("select n from boot where id=?", [boot_id], |r| r.get(0))?;
+        tx.commit()?;
+        Ok(Self { db, boot_id: boot_id.into(), boot, queue: VecDeque::new() })
+    }
+
+    pub fn push(&mut self, sample: Sample) {
+        self.queue.push_back(sample);
+        if self.queue.len() > QUEUE {
+            self.queue.pop_front();
+        }
+    }
+
+    /// End of the last recorded focus session.
+    pub fn last_focus(&self) -> rusqlite::Result<i64> {
+        self.db.query_row("select max(fim) from uso", [], |r| r.get(0)).map(|t: Option<i64>| t.unwrap_or(0))
+    }
+
+    /// Writes samples and focus sessions and syncs them to disk. On an error nothing is lost: both stay for the next
+    /// try. The open session is written too, so a power cut costs seconds of it.
+    pub fn flush(&mut self, now: i64, focus: &mut Tracker) -> rusqlite::Result<()> {
+        let tx = self.db.transaction()?;
+        {
+            let marks = ",?".repeat(COLUMNS.len());
+            let mut insert = tx.prepare_cached(&format!("insert or ignore into amostra values(?,?{marks})"))?;
+            for s in &self.queue {
+                insert.execute(params_from_iter([Some(s.ts), Some(self.boot)].into_iter().chain(s.values)))?;
+            }
+            let mut session = tx.prepare_cached(
+                "insert into uso values(?,?,?,?) on conflict(inicio,app) do update set fim=max(fim,excluded.fim)",
+            )?;
+            for s in focus.pending() {
+                session.execute((s.start, s.end, &s.app, category(&s.app)))?;
+            }
+            tx.prepare_cached("update boot set ultimo=? where id=?")?.execute((now, &self.boot_id))?;
+        }
+        tx.commit()?;
+        self.queue.clear();
+        focus.written();
+        Ok(())
+    }
+
+    pub fn games(&mut self, running: &BTreeMap<String, i64>, now: i64) -> rusqlite::Result<()> {
+        let tx = self.db.transaction()?;
+        for (app, start) in running {
+            // The computed start wobbles by a second between readings; keep the session that is already open.
+            let known: Option<i64> = tx
+                .query_row("select inicio from aberto where app=? and abs(inicio-?)<=5", (app, start), |r| r.get(0))
+                .optional()?;
+            tx.execute(
+                "insert into aberto values(?,?,?) on conflict(inicio,app) do update set fim=excluded.fim",
+                (known.unwrap_or(*start), now, app),
+            )?;
+        }
+        tx.commit()
+    }
+
+    /// Summarizes the minutes that are over, then enforces the size cap. Only deletes samples that are already in a
+    /// summary, and never the last 24 h.
+    pub fn summarize(&mut self, now: i64, cap_mb: u32) -> rusqlite::Result<()> {
+        let averages = COLUMNS.map(|c| match c {
+            "gpu_motivos" => format!("max({c})"),
+            _ => format!("cast(round(avg({c})) as integer)"),
+        });
+        let peaks = PEAKS.map(|c| format!("max({c})"));
+        let end = now.div_euclid(60) * 60;
+        let tx = self.db.transaction()?;
+        let last = |tx: &Connection| {
+            tx.query_row("select max(ts) from minuto", [], |r| r.get::<_, Option<i64>>(0)).map(|t| t.unwrap_or(-60))
+        };
+        tx.execute(
+            &format!(
+                "insert or replace into minuto select ts/60*60, max(boot), count(*), {}, {}
+                 from amostra where ts>=? and ts<? group by ts/60",
+                averages.join(","),
+                peaks.join(",")
+            ),
+            (last(&tx)? + 60, end),
+        )?;
+        let deletable = last(&tx)?.min(end - DAY);
+        while used_bytes(&tx)? > i64::from(cap_mb) * 1_000_000 {
+            let oldest: Option<i64> = tx.query_row("select min(ts) from amostra", [], |r| r.get(0))?;
+            let Some(oldest) = oldest.filter(|t| *t < deletable) else { break };
+            tx.execute("delete from amostra where ts<?", [deletable.min(oldest + DAY)])?;
+        }
+        tx.commit()?;
+        // Gives pages back a few at a time; the pragma frees one page per step.
+        let mut vacuum = self.db.prepare("pragma incremental_vacuum(2000)")?;
+        let mut rows = vacuum.query([])?;
+        while rows.next()?.is_some() {}
+        Ok(())
+    }
+
+    pub fn names(&mut self, names: &[(String, String)]) -> rusqlite::Result<()> {
+        let tx = self.db.transaction()?;
+        for name in names {
+            tx.execute(
+                "insert into app values(?,?) on conflict(classe) do update set nome=excluded.nome
+                 where nome is not excluded.nome",
+                (&name.0, &name.1),
+            )?;
+        }
+        tx.commit()
+    }
+
+    /// The boot is only marked as cleanly ended once the last samples are on disk.
+    pub fn close(&mut self, now: i64, focus: &mut Tracker) -> rusqlite::Result<()> {
+        self.flush(now, focus)?;
+        self.summarize(now, u32::MAX)?;
+        self.db.execute("update boot set fim='limpo' where id=?", [&self.boot_id]).map(|_| ())
+    }
+}
+
+fn used_bytes(db: &Connection) -> rusqlite::Result<i64> {
+    let pragma = |name| db.query_row(&format!("pragma {name}"), [], |r| r.get::<_, i64>(0));
+    Ok((pragma("page_count")? - pragma("freelist_count")?) * pragma("page_size")?)
+}

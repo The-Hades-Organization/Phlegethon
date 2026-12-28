@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/sensors", "crates/collector", "crates/load", "crates/server", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+repository = "https://github.com/The-Hades-Organization/Phlegethon"
+homepage = "https://github.com/The-Hades-Organization/Phlegethon"
+readme = "README.md"
+keywords = ["temperature", "monitoring", "stress-test", "hardware", "linux"]
+categories = ["command-line-utilities", "hardware-support"]
+
+[workspace.dependencies]
+phlegethon-core = { path = "crates/core" }
+phlegethon-sensors = { path = "crates/sensors" }
+phlegethon-collector = { path = "crates/collector" }
+phlegethon-load = { path = "crates/load" }
+phlegethon-server = { path = "crates/server" }
+
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
+clap = { version = "4", features = ["derive"] }
+jiff = "0.2"
+libc = "0.2"
+libloading = "0.8"
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["rt", "net", "macros", "signal", "time", "sync"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

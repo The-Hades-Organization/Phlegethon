@@ -1,0 +1,16 @@
+[Unit]
+Description=Phlegethon: continuous sensor collector
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/phlegethon collect
+Restart=on-failure
+RestartSec=30
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=150M
+CPUQuota=10%
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Before 1.0.0, a minor version can break compatibility.
+
+## [Unreleased]
+
+First version, not released yet.
+
+### Added
+
+- Collector of CPU, GPU, SSD and memory readings, as a user service, with per-minute summaries and a size cap.
+- Sessions by app: Steam games by process, and other apps by the window in focus, on Hyprland.
+- Load test in eight phases, with temperature cut-offs, a watchdog and a log that survives a power cut.
+- Local panel with days, comparisons, load tests and live readings.
+- Simulated week, to see the panel without a history.

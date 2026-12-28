@@ -1,0 +1,116 @@
+//! One SIMULATED week, 22 to 28 December 2026, to show the panel without this machine's data.
+//!
+//! Everything is made up, the weather included, and the seed is fixed: the same week comes out every time. The story
+//! it tells: the CPU cooler gets cleaned on the morning of the 23rd, and the SSD runs hotter from the 27th on.
+mod load_test;
+mod random;
+mod usage;
+mod weather;
+
+use jiff::{civil::date, tz::TimeZone};
+use load_test::LoadTest;
+use phlegethon_core::{
+    db::{self, COLUMNS, PEAKS, TENTHS},
+    paths::DataDir,
+};
+use random::Random;
+use rusqlite::{Connection, params_from_iter};
+use std::{fs, io, path::Path};
+
+const SEED: u64 = 7;
+const README: &str = "Dados SIMULADOS para demonstrar o painel. Não são medições desta máquina.\n";
+
+const LOAD_TESTS: [LoadTest; 4] = [
+    // The machine goes down in the middle of this one.
+    LoadTest { day: 22, hour: 11, minute: 30, cpu: 1.45, gpu: 1.12, ssd: 1.0, cut: Some(560) },
+    LoadTest { day: 23, hour: 11, minute: 50, cpu: 1.0, gpu: 1.0, ssd: 1.0, cut: None },
+    LoadTest { day: 25, hour: 12, minute: 30, cpu: 0.97, gpu: 1.0, ssd: 1.02, cut: None },
+    LoadTest { day: 27, hour: 13, minute: 15, cpu: 1.03, gpu: 1.02, ssd: 1.5, cut: None },
+];
+
+/// Replaces the simulated week under `data.demo()`. Touches nothing outside it, nor files it did not create.
+pub fn generate(data: &DataDir) -> anyhow::Result<()> {
+    generate_in(&data.demo(), &TimeZone::system())
+}
+
+fn generate_in(demo: &DataDir, tz: &TimeZone) -> anyhow::Result<()> {
+    fs::create_dir_all(demo.logs())?;
+    fs::create_dir_all(demo.weather())?;
+    clear(demo.root(), |f| f.starts_with("historico.db"))?;
+    clear(&demo.logs(), |f| f.starts_with("log-") && f.ends_with(".csv"))?;
+    clear(&demo.weather(), |f| f.ends_with(".json"))?;
+    fs::write(demo.root().join("LEIA-ME.txt"), README)?;
+
+    weather::write(&demo.weather(), tz)?;
+    let mut random = Random::new(SEED);
+    let mut db = db::open_writer(&demo.database())?;
+    let tx = db.transaction()?;
+    let mut week = Week { db: &tx, random: &mut random, tz, boots: 0 };
+    usage::write(&mut week)?;
+    for test in &LOAD_TESTS {
+        test.write(&mut week, &demo.logs())?;
+    }
+    week.recent_samples()?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn clear(dir: &Path, ours: impl Fn(&str) -> bool) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_name().to_str().is_some_and(&ours) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn timestamp(day: i8, hour: i8, minute: i8, second: i8, tz: &TimeZone) -> anyhow::Result<i64> {
+    Ok(date(2026, 12, day).at(hour, minute, second, 0).to_zoned(tz.clone())?.timestamp().as_second())
+}
+
+struct Week<'a> {
+    db: &'a Connection,
+    random: &'a mut Random,
+    tz: &'a TimeZone,
+    boots: i64,
+}
+
+impl Week<'_> {
+    fn boot(&mut self, start: i64, last: i64, crashed: bool) -> rusqlite::Result<()> {
+        self.boots += 1;
+        let end = if crashed { "abrupto" } else { "limpo" };
+        self.db
+            .prepare_cached("insert into boot values(?,?,?,?,?)")?
+            .execute((self.boots, format!("simulado-{}", self.boots), start, last, end))
+            .map(|_| ())
+    }
+
+    /// Real units in, tenths where the schema wants them.
+    fn minute(&self, ts: i64, n: i64, averages: [f64; COLUMNS.len()], peaks: [f64; PEAKS.len()]) -> anyhow::Result<()> {
+        let stored = |(column, v): (&&str, f64)| if TENTHS.contains(column) { v * 10.0 } else { v }.round() as i64;
+        let values = COLUMNS.iter().zip(averages).chain(PEAKS.iter().zip(peaks)).map(stored);
+        let marks = ",?".repeat(COLUMNS.len() + PEAKS.len());
+        self.db
+            .prepare_cached(&format!("insert or replace into minuto values(?,?,?{marks})"))?
+            .execute(params_from_iter([ts, self.boots, n].into_iter().chain(values)))?;
+        Ok(())
+    }
+
+    /// The last ten minutes again as raw samples every 5 s, for the "now" view.
+    fn recent_samples(&self) -> rusqlite::Result<()> {
+        let columns = COLUMNS.join(",");
+        self.db.execute(
+            &format!(
+                "with recursive k(s) as (select 0 union all select s+5 from k where s<55)
+                 insert into amostra select ts+s, boot, {columns}
+                 from (select * from minuto order by ts desc limit 10), k"
+            ),
+            [],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

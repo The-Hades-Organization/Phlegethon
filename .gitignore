@@ -1,0 +1,14 @@
+target/
+node_modules/
+ui/dist/
+
+# Usage data never goes in the repository
+*.db
+*.db-shm
+*.db-wal
+log-*.csv
+clima/
+
+# Local agent tooling (per-developer, not part of the project)
+.claude/
+HANDOFF.md

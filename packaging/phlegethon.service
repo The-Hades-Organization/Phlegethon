@@ -1,0 +1,9 @@
+[Unit]
+Description=Phlegethon: local panel
+
+[Service]
+ExecStart=%h/.local/bin/phlegethon serve --allow-test
+Restart=on-failure
+RestartSec=5
+Nice=10
+MemoryMax=400M
