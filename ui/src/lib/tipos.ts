@@ -1,9 +1,9 @@
 // Contract of the local API. crates/server must answer exactly these shapes. A sensor without a reading is null, never 0.
-export type Leitura = { t: number; hora: string; fase: string; cpu: number | null; ssd: number | null; gpu: number | null; gpuW: number | null; gpuUso: number | null; apuW: number | null };
+export type Leitura = { t: number; hora: string; fase: string; cpu: number | null; ssd: number | null; gpu: number | null; gpuW: number | null; gpuUso: number | null; apuW: number | null; ramMb: number | null; ssdLidoKbs: number | null; ssdGravadoKbs: number | null };
 export type Clima = { temp: number; umidade: number | null; sensacao: number | null; /** "Open-Meteo" ou "simulado" */ fonte: string };
-export type ResumoFase = { fase: string; n: number; esperado: number; completa: boolean; cpu: number | null; gpu: number | null; ssd: number | null; gpuW: number | null; apuW: number | null; picoCpu: number | null; picoGpu: number | null; picoSsd: number | null };
+export type ResumoFase = { fase: string; n: number; esperado: number; completa: boolean; cpu: number | null; gpu: number | null; ssd: number | null; gpuW: number | null; apuW: number | null; picoCpu: number | null; picoGpu: number | null; picoSsd: number | null; ssdLidoKbs: number | null; ssdGravadoKbs: number | null; /** quanto de RAM ou de disco a fase recebeu */ carga: string | null };
 export type Status = "rodando" | "concluido" | "abortado" | "interrompido" | "sem-fim";
-export type Rodada = { id: string; inicio: string; fim: string; duracao: number; status: Status; detalhe: string; validacao: boolean; ultimaFase: string; clima: Clima | null; fases: ResumoFase[]; picos: { cpu: number | null; gpu: number | null; ssd: number | null; gpuW: number | null } };
+export type Rodada = { id: string; inicio: string; fim: string; duracao: number; status: Status; detalhe: string; validacao: boolean; ultimaFase: string; clima: Clima | null; fases: ResumoFase[]; /** fases sem espaço nesta máquina, com o motivo */ puladas: { fase: string; motivo: string }[]; picos: { cpu: number | null; gpu: number | null; ssd: number | null; gpuW: number | null } };
 /** Cortes do teste em °C e o limite de consumo da GPU em W; null = nenhuma placa informou. */
 export type Limites = { cpu: number; gpu: number; ssd: number; gpuW: number | null };
 export type Veredito = "melhora" | "melhora-provavel" | "estavel" | "piora-provavel" | "piora";

@@ -27,7 +27,7 @@ export function TestesLista({ rs, dias, plano, acao }: Base & { acao: ReactNode 
   const ant = (r: Rodada) => T[T.indexOf(r) - 1] ?? null, ler = usePedidos<Comparacao>(V.slice(-40).flatMap(r => { const a = ant(r); return a ? [parDe(a, r)] : []; }));
   const f = e.fase || "cpu+gpu", dados: Linha[] = V.map(r => { const x = r.fases.find(y => y.fase === f); return { t: diaNum(r.inicio) + minutoDe(r.inicio) / 1440, cpu: x?.cpu ?? null, gpu: x?.gpu ?? null, ssd: x?.ssd ?? null, ar: x ? r.clima?.temp ?? null : null, vazado: x ? !x.completa : false, nota: x ? (x.completa ? quando(r).slice(6) : "fase incompleta") : "fase não feita" }; }), com = dados.filter(d => S.some(s => d[s] != null));
   const series: Serie[] = [{ chave: "ar", nome: "Ar de fora (estimado)", cor: "var(--base)", tracejada: true }, ...TERMICAS(S)], x0 = V.length ? diaNum(V[0].inicio) : 0, x1 = V.length ? diaNum(V.at(-1)!.inicio) + 1 : 1;
-  if (!T.length) return <><Barra campos={[]} dias={dias} plano={ids}>{acao}</Barra><Abertura titulo="Ainda não há nenhum teste." resumo={<p>O teste força a CPU e a GPU por cerca de 20 minutos e mostra se a máquina aguenta.</p>} /></>;
+  if (!T.length) return <><Barra campos={[]} dias={dias} plano={ids}>{acao}</Barra><Abertura titulo="Ainda não há nenhum teste." resumo={<p>O teste força CPU, GPU, RAM e SSD por cerca de 24 minutos e mostra se a máquina aguenta.</p>} /></>;
   const u = V.at(-1), titulo = V.length ? resumirTestes(V) : "Nenhum teste neste período.", ua = u && ant(u), uc = u && ua && ler(parDe(ua, u));
   const apoio = u ? [`O último foi em ${quando(u)}: ${concluir(u).selo.toLowerCase()}. ${ua ? (uc ? resumirTeste(ua, uc, i => S.includes(i.sensor) && (!e.fase || i.fase === e.fase)) : "") : "É o primeiro teste, então ainda não há com o que comparar."}`.trim()] : [];
   const exportar = <Exportar motivo={!V.length ? "Nenhum teste neste período." : V.slice(-40).some(r => { const a = ant(r); return a && ler(parDe(a, r)) === undefined; }) ? "Ainda comparando os testes. Tente de novo em instantes." : null}
@@ -53,7 +53,8 @@ function Curva({ L, S, sel, so, realce }: { L: Leitura[]; S: Sensor[]; sel: stri
     tabela={<><Tabela alta rotulo="Tabela de leituras" colunas={["Hora", "Fase", ...S.map(s => `${NOME[s]}, °C`), "GPU, W", "CPU, W"]} numericas={[...S.map((_, i) => i + 2), S.length + 2, S.length + 3]} linhas={D.filter((_, i) => i % 10 === 0).map(l => [l.hora.slice(11), fase(l.fase).nome, ...S.map(s => valor(l[s], 0)), valor(l.gpuW), valor(l.apuW)])} /><p className="pn-nota">Mostra uma leitura a cada dez.</p></>} />;
 }
 function Situacao({ r, id }: { r: Rodada; id: string }) {
-  const f = r.fases.find(x => x.fase === id); if (!f) return <span className="pn-ic pn-falta"><Minus aria-hidden />Não feita</span>;
+  const f = r.fases.find(x => x.fase === id); const p = r.puladas.find(x => x.fase === id);
+  if (!f) return <span className="pn-ic pn-falta"><Minus aria-hidden />{p ? "Pulada" : "Não feita"}{p && <small>{p.motivo}</small>}</span>;
   return <span className="pn-ic"><StatusMark status={f.completa ? "done" : "failed"} size={20} draw />{f.completa ? "Completa" : "Parou aqui"} <small>{plural(f.n, "leitura", "leituras")}</small></span>;
 }
 export function Resultado({ rs, dias, plano, r }: Base & { r: Rodada }) {

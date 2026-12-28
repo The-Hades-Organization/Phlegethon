@@ -21,6 +21,8 @@ const FASES: Record<string, { nome: string; em: string; curto: string; foco: Sen
   "gpu-100%": { nome: "GPU no máximo", em: "Com a GPU no máximo", curto: "GPU", foco: ["gpu"] },
   "cpu+gpu": { nome: "CPU e GPU no máximo", em: "Com CPU e GPU no máximo", curto: "CPU e GPU", foco: SENSORES },
   picos: { nome: "Carga alternada", em: "Com a carga alternada", curto: "Alternada", foco: ["cpu", "gpu"] },
+  ram: { nome: "Carga de RAM", em: "Com a RAM em carga", curto: "RAM", foco: ["cpu"] },
+  ssd: { nome: "Carga de SSD", em: "Com o SSD em carga", curto: "SSD", foco: ["ssd"] },
   resfriamento: { nome: "Resfriamento", em: "No resfriamento", curto: "Resfr.", foco: SENSORES },
 };
 export const fase = (id: string) => FASES[id] ?? { nome: id, em: `Na fase ${id}`, curto: id, foco: SENSORES };
@@ -86,6 +88,9 @@ export function motivo(r: Rodada): string {
   if (/ABORTADO: SSD/.test(d)) return `o SSD chegou a ${t}${NB}°C`;
   if (/ABORTADO: GPU passou/.test(d)) return `a GPU chegou a ${t}${NB}°C`;
   if (/power brake/i.test(d)) return "a GPU sinalizou um problema de energia";
+  const dado = /(a RAM|o SSD) devolveu/.exec(d)?.[1]; if (dado) return `${dado} devolveu um dado diferente do gravado`;
+  if (/SSD falhou/.test(d)) return "o SSD falhou ao ler ou gravar";
+  if (/espaço livre/.test(d)) return "o espaço livre no disco ficou baixo";
   if (/nvidia-smi/.test(d)) return "a leitura da GPU falhou";
   if (/sem leitura de/.test(d)) return "faltou a leitura de um sensor";
   if (/leitura ou gravação parada/.test(d)) return "a medição travou e a carga foi solta";

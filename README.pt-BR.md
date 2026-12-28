@@ -31,7 +31,7 @@ O Phlegethon guarda o histórico de saúde de um PC com Linux. Ele mede CPU, GPU
 - **Mede o dia todo.** Um serviço de usuário leve faz uma leitura a cada 5 segundos, ou a cada 2 sob carga. Sob carga, cada leitura vai para o disco na hora, então o histórico chega até o momento de um travamento.
 - **Agrupa por dia e por programa.** Cada programa recebe os minutos em que ficou em foco, no Hyprland. Cada jogo da Steam aberto tem os próprios números, com os minutos em foco separados dos minutos em segundo plano.
 - **Compara o que é comparável.** Máquina sem uso com máquina sem uso, e um jogo com ele mesmo. A diferença medida e a que desconta o ar de fora aparecem lado a lado.
-- **Testa sob carga.** Oito fases em 20 minutos, com cortes por temperatura, um vigia e um registro que sobrevive a queda de energia.
+- **Testa sob carga.** CPU, GPU, RAM e SSD, em dez fases e 24 minutos, com cortes por temperatura, um vigia e um registro que sobrevive a queda de energia.
 - **Exporta o que está na tela.** Cada aba salva o relatório em PDF, CSV ou JSON, com os filtros em uso.
 - **Diz o que não sabe.** Um registro sem fim aparece como travamento ou perda de energia, nunca com uma causa. Dado simulado sempre vem identificado.
 

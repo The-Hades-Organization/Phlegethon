@@ -5,7 +5,7 @@ mod open;
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use phlegethon_core::{config::Config, paths, paths::DataDir};
-use std::{io::IsTerminal, process::ExitCode};
+use std::{io::IsTerminal, path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
 #[command(name = "phlegethon", version, about = "Local health record for a Linux PC")]
@@ -33,7 +33,7 @@ enum Command {
         #[arg(long)]
         test: bool,
     },
-    /// Run the load test: about 20 minutes of heavy CPU and GPU load
+    /// Run the load test: about 24 minutes of heavy load on the CPU, GPU, RAM and SSD
     Test {
         /// Only 8 seconds of light load, to check the sensors and the cut-offs
         #[arg(long)]
@@ -52,6 +52,10 @@ enum Command {
     BurnCpu { threads: usize },
     #[command(hide = true)]
     BurnGpu { duty: f32 },
+    #[command(hide = true)]
+    BurnRam { bytes: u64 },
+    #[command(hide = true)]
+    BurnSsd { dir: PathBuf, seconds: u64 },
 }
 
 fn main() -> ExitCode {
@@ -66,9 +70,13 @@ fn main() -> ExitCode {
 
 fn run(command: Command) -> Result<ExitCode> {
     // The generators take no config: the test that starts them already checked it.
-    match command {
-        Command::BurnCpu { threads } => phlegethon_load::burn_cpu(threads),
-        Command::BurnGpu { duty } => return phlegethon_load::burn_gpu(duty).map(|()| ExitCode::SUCCESS),
+    match &command {
+        Command::BurnCpu { threads } => phlegethon_load::burn_cpu(*threads),
+        Command::BurnGpu { duty } => return phlegethon_load::burn_gpu(*duty).map(|()| ExitCode::SUCCESS),
+        Command::BurnRam { bytes } => return phlegethon_load::burn_ram(*bytes).map(|()| ExitCode::SUCCESS),
+        Command::BurnSsd { dir, seconds } => {
+            return phlegethon_load::burn_ssd(dir, *seconds).map(|()| ExitCode::SUCCESS);
+        }
         _ => {}
     }
     let (data, config) = (DataDir::from_env(), Config::load(&paths::config_file())?);
@@ -91,7 +99,9 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::Sensors => sensors(),
         Command::Install => install::run()?,
-        Command::BurnCpu { .. } | Command::BurnGpu { .. } => unreachable!("handled above"),
+        Command::BurnCpu { .. } | Command::BurnGpu { .. } | Command::BurnRam { .. } | Command::BurnSsd { .. } => {
+            unreachable!("handled above")
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -102,7 +112,7 @@ fn confirm() -> Result<()> {
         return Ok(());
     }
     println!(
-        "O teste força CPU e GPU por cerca de 20 minutos. Feche jogos, salve o que estiver aberto e fique por perto."
+        "O teste força CPU, GPU, RAM e SSD por cerca de 24 minutos. Feche jogos, salve o que estiver aberto e fique por perto."
     );
     println!("Digite \"sim\" para começar:");
     let mut answer = String::new();

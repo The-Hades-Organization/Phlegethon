@@ -3,8 +3,11 @@ use crate::{
     End, Outcome, Peaks,
     children::{Children, Launcher},
     clock::Clock,
+    disk,
     lock::TestLock,
     log::Log,
+    memory::gigabytes,
+    room::Room,
     signals,
     watchdog::Watchdog,
 };
@@ -20,6 +23,7 @@ use phlegethon_sensors::{HW_POWER_BRAKE, Reading, Source};
 use std::{
     io::{self, Write},
     panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
     time::Duration,
 };
 
@@ -42,7 +46,7 @@ impl Plan {
         Self { phases: PHASES.to_vec(), threads: usize::try_from(online).unwrap_or(1).max(1) }
     }
     pub fn validation() -> Self {
-        Self { phases: vec![Phase { name: "validacao", seconds: 8, cpu: true, gpu: 0.1, toggles: false }], threads: 1 }
+        Self { phases: vec![Phase { name: "validacao", seconds: 8, cpu: true, gpu: 0.1, ..Phase::IDLE }], threads: 1 }
     }
 }
 
@@ -51,6 +55,7 @@ pub struct Rig<'a> {
     pub source: &'a mut dyn Source,
     pub launcher: &'a dyn Launcher,
     pub clock: &'a dyn Clock,
+    pub room: &'a dyn Room,
     pub plan: Plan,
     /// Silence of the loop after which the watchdog kills the load.
     pub max_silence: Duration,
@@ -93,6 +98,13 @@ pub fn run(data: &DataDir, limits: Limits, rig: Rig) -> anyhow::Result<Outcome> 
     Ok(Outcome { log: test.log.path.clone(), end, peaks })
 }
 
+/// What a phase takes besides the CPU and the GPU, measured right before it.
+#[derive(Default)]
+struct Extra {
+    ram: Option<u64>,
+    ssd: Option<PathBuf>,
+}
+
 enum Stop {
     Interrupted,
     Abort(String),
@@ -117,9 +129,24 @@ struct Test<'r, 'w> {
 impl Test<'_, '_> {
     fn phases(&mut self) -> Result<(), Stop> {
         for phase in self.rig.plan.phases.clone() {
+            let extra = match self.extra(&phase) {
+                Ok(extra) => extra,
+                Err(why) => {
+                    say(&format!("\n== {}: {why}\n", phase.name));
+                    self.mark(&format!("{} {}: {why}", testlog::SKIPPED, phase.name))?;
+                    continue;
+                }
+            };
             self.mark(&format!("INICIANDO {}", phase.name))?;
             say(&format!("\n== {} ({}s)\n", phase.name, phase.seconds));
-            self.phase(&phase)?;
+            if let Some(bytes) = extra.ram {
+                self.mark(&format!("{} {}: até {} de RAM", testlog::AMOUNT, phase.name, gigabytes(bytes)))?;
+            }
+            if extra.ssd.is_some() {
+                let (file, budget) = (gigabytes(disk::FILE), gigabytes(disk::BUDGET));
+                self.mark(&format!("{} {}: arquivo de {file}, até {budget} gravados", testlog::AMOUNT, phase.name))?;
+            }
+            self.phase(&phase, &extra)?;
             self.mark(&format!("SOLTANDO {}", phase.name))?;
             self.load.stop();
             self.mark(&format!("FIM {}", phase.name))?;
@@ -127,8 +154,15 @@ impl Test<'_, '_> {
         Ok(())
     }
 
-    fn phase(&mut self, phase: &Phase) -> Result<(), Stop> {
-        self.apply(phase)?;
+    /// The error says why the phase cannot run on this machine right now.
+    fn extra(&self, phase: &Phase) -> Result<Extra, String> {
+        let ram = phase.ram.then(|| self.rig.room.ram()).transpose()?;
+        let ssd = phase.ssd.then(|| self.rig.room.ssd()).transpose()?;
+        Ok(Extra { ram, ssd })
+    }
+
+    fn phase(&mut self, phase: &Phase, extra: &Extra) -> Result<(), Stop> {
+        self.apply(phase, extra)?;
         let mut on = true;
         let start = self.rig.clock.elapsed();
         let mut switched = start;
@@ -145,17 +179,17 @@ impl Test<'_, '_> {
             self.record(phase.name, &sample, self.since(start))?;
             verdict.map_err(Stop::Abort)?;
             self.check_control()?;
-            if self.load.any_dead() {
+            if let Some(reason) = self.load.dead() {
                 // Ctrl+C reaches the generators too, and they may die just before our own signal arrives.
                 self.wait(4 * SLICE)?;
-                return Err(Stop::Abort("um gerador de carga morreu".into()));
+                return Err(Stop::Abort(reason.into()));
             }
             if phase.toggles && self.since(switched) >= TOGGLE {
                 self.mark(if on { "SOLTANDO carga" } else { "APLICANDO carga" })?;
                 if on {
                     self.load.stop()
                 } else {
-                    self.apply(phase)?
+                    self.apply(phase, extra)?
                 }
                 on = !on;
                 switched = self.rig.clock.elapsed();
@@ -164,13 +198,19 @@ impl Test<'_, '_> {
         Ok(())
     }
 
-    fn apply(&mut self, phase: &Phase) -> Result<(), Stop> {
+    fn apply(&mut self, phase: &Phase, extra: &Extra) -> Result<(), Stop> {
         self.check_control()?;
         if phase.cpu {
             self.load.launch(self.rig.launcher.cpu(self.rig.plan.threads))?;
         }
         if phase.gpu > 0.0 {
             self.load.launch(self.rig.launcher.gpu(phase.gpu))?;
+        }
+        if let Some(bytes) = extra.ram {
+            self.load.launch(self.rig.launcher.ram(bytes))?;
+        }
+        if let Some(dir) = &extra.ssd {
+            self.load.launch(self.rig.launcher.ssd(dir, phase.seconds))?;
         }
         Ok(())
     }
@@ -247,10 +287,13 @@ struct Sample {
     gpu_use: i64,
     power_brake: bool,
     apu_w: Option<i64>,
+    ram_mb: Option<i64>,
+    ssd_read_kbs: Option<i64>,
+    ssd_written_kbs: Option<i64>,
 }
 
 impl Sample {
-    /// The error names what is missing. Only the APU power, which protects nothing, may be absent.
+    /// The error names what is missing. Only what protects nothing may be absent: APU power, RAM in use, disk rates.
     fn from_reading(r: &Reading) -> Result<Self, String> {
         // NaN would turn into 0 and pass every cut-off.
         let whole = |v: Option<f64>| v.filter(|v| v.is_finite()).map(|v| v as i64);
@@ -265,7 +308,18 @@ impl Sample {
         );
         if let (Some(cpu_c), Some(ssd_c), Some(gpu_c), Some(gpu_w), Some(gpu_use), Some(reasons)) = found {
             let power_brake = reasons & HW_POWER_BRAKE != 0;
-            return Ok(Self { cpu_c, ssd_c, gpu_c, gpu_w, gpu_use, power_brake, apu_w: whole(r.apu_w) });
+            return Ok(Self {
+                cpu_c,
+                ssd_c,
+                gpu_c,
+                gpu_w,
+                gpu_use,
+                power_brake,
+                apu_w: whole(r.apu_w),
+                ram_mb: r.ram_mb,
+                ssd_read_kbs: r.ssd_read_kbs,
+                ssd_written_kbs: r.ssd_written_kbs,
+            });
         }
         let mut missing = Vec::new();
         for (absent, name) in [
@@ -307,8 +361,10 @@ impl Sample {
     fn columns(&self) -> String {
         let watts = (self.gpu_w * 100.0).round() / 100.0;
         let brake = if self.power_brake { "Active" } else { "Not Active" };
-        let apu = self.apu_w.map(|w| w.to_string()).unwrap_or_default();
-        format!("{},{},{},{watts:?},{},{brake},{apu}", self.cpu_c, self.ssd_c, self.gpu_c, self.gpu_use)
+        let optional = [self.apu_w, self.ram_mb, self.ssd_read_kbs, self.ssd_written_kbs]
+            .map(|v| v.map(|v| v.to_string()).unwrap_or_default())
+            .join(",");
+        format!("{},{},{},{watts:?},{},{brake},{optional}", self.cpu_c, self.ssd_c, self.gpu_c, self.gpu_use)
     }
 }
 

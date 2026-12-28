@@ -2,11 +2,17 @@
 //!
 //! The words in the file are Portuguese and are part of the format: old logs must stay readable.
 
-pub const HEADER: &str = "hora,fase,cpu_C,nvme_C,gpu_C,gpu_W,gpu_uso,power_brake,apu_W";
+/// The last three columns are missing from the logs older than the RAM and SSD phases.
+pub const HEADER: &str =
+    "hora,fase,cpu_C,nvme_C,gpu_C,gpu_W,gpu_uso,power_brake,apu_W,ram_MB,ssd_lido_kBs,ssd_gravado_kBs";
 /// First word of the last line, `# CONCLUIDO | ...`. A log without one stopped with the machine.
 pub const DONE: &str = "CONCLUIDO";
 pub const ABORTED: &str = "ABORTADO";
 pub const INTERRUPTED: &str = "INTERROMPIDO";
+/// `# <time> PULANDO ram: <reason>`: the phase was not run, and the test went on.
+pub const SKIPPED: &str = "PULANDO";
+/// `# <time> CARGA ram: <how much>`.
+pub const AMOUNT: &str = "CARGA";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Phase {
@@ -18,13 +24,23 @@ pub struct Phase {
     pub gpu: f32,
     /// Switches the load on and off every 5 s.
     pub toggles: bool,
+    /// Whether part of the free RAM is filled and read back.
+    pub ram: bool,
+    /// Whether a temporary file is written and read back.
+    pub ssd: bool,
+}
+
+impl Phase {
+    /// No load at all.
+    pub const IDLE: Self = Self { name: "", seconds: 0, cpu: false, gpu: 0.0, toggles: false, ram: false, ssd: false };
 }
 
 const fn phase(name: &'static str, seconds: u32, cpu: bool, gpu: f32, toggles: bool) -> Phase {
-    Phase { name, seconds, cpu, gpu, toggles }
+    Phase { name, seconds, cpu, gpu, toggles, ..Phase::IDLE }
 }
 
-pub const PHASES: [Phase; 8] = [
+/// New phases go after the older ones, which keep the same conditions and stay comparable.
+pub const PHASES: [Phase; 10] = [
     phase("repouso", 30, false, 0.0, false),
     phase("cpu", 120, true, 0.0, false),
     phase("pausa", 20, false, 0.0, false),
@@ -32,6 +48,8 @@ pub const PHASES: [Phase; 8] = [
     phase("gpu-100%", 180, false, 1.0, false),
     phase("cpu+gpu", 600, true, 1.0, false),
     phase("picos", 120, true, 1.0, true),
+    Phase { name: "ram", seconds: 120, ram: true, ..Phase::IDLE },
+    Phase { name: "ssd", seconds: 120, ssd: true, ..Phase::IDLE },
     phase("resfriamento", 60, false, 0.0, false),
 ];
 

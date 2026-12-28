@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Comparacao, Dia, ItemDia, Leitura, Metrica, Rodada } from "@/lib/api";
 import type { Estado } from "../estado";
-import { frasesTeste } from "../regras";
+import { concluir, frasesTeste } from "../regras";
 import { sinal } from "../texto";
 import { paraCsv } from "./csv";
 import { objeto, paraJson } from "./json";
@@ -61,8 +61,8 @@ describe("nome do arquivo", () => {
   test("simulado aparece nos três formatos", () => { const r = { ...lista(), simulado: true }; expect(JSON.parse(paraJson(r)).origem).toBe("simulado"); expect(ler(paraCsv(r)).every(l => l["Origem"] === "simulado")).toBe(true); });
 });
 
-const L: Leitura[] = Array.from({ length: 60 }, (_, t) => ({ t, hora: `2026-01-03 10:00:${String(t).padStart(2, "0")}`, fase: t < 30 ? "repouso" : "cpu", cpu: 40 + t / 2, gpu: null, ssd: 35, gpuW: null, gpuUso: null, apuW: 20 }));
-const rodada = (id: string, status: Rodada["status"] = "concluido"): Rodada => ({ id, inicio: "2026-01-03 10:00:00", fim: "2026-01-03 10:01:00", duracao: 60, status, detalhe: "", validacao: false, ultimaFase: "cpu", clima: null, picos: { cpu: 70, gpu: null, ssd: 35, gpuW: null }, fases: ["repouso", "cpu"].map(fase => ({ fase, n: 30, esperado: 30, completa: true, cpu: 50, gpu: null, ssd: 35, gpuW: null, apuW: 20, picoCpu: 70, picoGpu: null, picoSsd: 35 })) });
+const L: Leitura[] = Array.from({ length: 60 }, (_, t) => ({ t, hora: `2026-01-03 10:00:${String(t).padStart(2, "0")}`, fase: t < 30 ? "repouso" : "cpu", cpu: 40 + t / 2, gpu: null, ssd: 35, gpuW: null, gpuUso: null, apuW: 20, ramMb: 3900, ssdLidoKbs: null, ssdGravadoKbs: 0 }));
+const rodada = (id: string, status: Rodada["status"] = "concluido"): Rodada => ({ id, inicio: "2026-01-03 10:00:00", fim: "2026-01-03 10:01:00", duracao: 60, status, detalhe: "", validacao: false, ultimaFase: "cpu", clima: null, picos: { cpu: 70, gpu: null, ssd: 35, gpuW: null }, fases: ["repouso", "cpu"].map(fase => ({ fase, n: 30, esperado: 30, completa: true, cpu: 50, gpu: null, ssd: 35, gpuW: null, apuW: 20, picoCpu: 70, picoGpu: null, picoSsd: 35, ssdLidoKbs: null, ssdGravadoKbs: null, carga: null })), puladas: [] });
 const comp: Comparacao = { de: "a", para: "b", ambiente: null, fases: [{ fase: "cpu", parcial: false, itens: [{ sensor: "cpu", antes: 52, depois: 50, bruto: -2, ajustado: null, veredito: "melhora-provavel" }] }] };
 const plano: [string, number][] = [["repouso", 30], ["cpu", 30], ["picos", 60]], P = { cpu: { v: 70 }, gpu: { v: null }, ssd: { v: 35 } };
 describe("outras telas", () => {
@@ -75,6 +75,15 @@ describe("outras telas", () => {
   test("um teste: a fase filtrada vale para leituras, fases e comparação", () => {
     const r = rodada("20260103-100000"), fr = frasesTeste(r, null, null, L, [r]), x = relatorioTeste({ e: E({ fase: "cpu" }), r, base: rodada("20260102-100000"), comp, L, F: plano.filter(p => p[0] === "cpu"), S: ["cpu", "gpu", "ssd"], resultado: fr.resultado, emAberto: fr.aberto, ...T, picos: P, w: { v: null } });
     expect(ler(paraCsv(x))).toHaveLength(30); expect(tabelas(x).find(t => t.id === "fases")!.linhas).toHaveLength(1); expect(nomeArquivo(x, "csv")).toBe("phlegethon-teste-20260103-100000.csv");
+  });
+  test("carga de RAM e SSD: o que foi conferido, a fase pulada e o erro de leitura", () => {
+    const r = rodada("b"), f = r.fases[0];
+    r.fases.push({ ...f, fase: "ssd", carga: "arquivo de 2,0 GB", ssdLidoKbs: 2_900_000, ssdGravadoKbs: 136_000 }); r.puladas = [{ fase: "ram", motivo: "só há 1,0 GB de RAM livres" }];
+    const { resultado, aberto } = frasesTeste(r, null, null, L, [r]), ssd = resultado.find(x => x.id === "ssd")!;
+    expect(ssd.apoio).toContain("lia 2.900\u00a0MB/s e gravava 136\u00a0MB/s"); expect(resultado.some(x => x.id === "ram")).toBe(false);
+    expect(aberto.find(x => x.id === "pulada-ram")!.apoio).toBe("A fase foi pulada: só há 1,0 GB de RAM livres.");
+    const falha = (detalhe: string) => concluir({ ...rodada("c", "abortado"), detalhe }).tom;
+    expect(falha("ABORTADO: a RAM devolveu um dado diferente do gravado")).toBe("falha"); expect(falha("ABORTADO: o espaço livre no disco ficou baixo")).toBe("duvida");
   });
   test("fase não feita não vira zero", () => { const r = relatorioTestes({ e: E({ fase: "picos" }), V: [rodada("b")], S: ["cpu"], f: "picos", de: "2026-01-01", ate: "2026-01-03", ant: () => null, comparacao: () => null, ...T }), [l] = ler(paraCsv(r)); expect(l["CPU (°C)"]).toBe(""); expect(l["Fase"]).toBe("não feita"); });
   test("teste em andamento não promete conclusão", () => { const x = relatorioTesteAgora({ e: E(), detalhe: { resumo: rodada("c", "rodando"), leituras: L, eventos: [], final: "", idade: 0 }, plano, S: ["cpu"], ...T, picos: P, w: { v: null } }); expect(x.conclusao.selo).toBe("Em andamento"); expect(x.secoes.some(s => s.titulo.startsWith("O que ainda não"))).toBe(false); expect(nomeArquivo(x, "json")).toBe("phlegethon-agora-teste-c.json"); });

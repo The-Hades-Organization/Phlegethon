@@ -62,6 +62,11 @@ impl Machine {
         }
     }
 
+    /// The drive that `ssd_c` and the disk rates belong to, such as `nvme0n1`. Known after the first reading.
+    pub fn drive(&self) -> Option<&str> {
+        self.disk.as_deref()
+    }
+
     /// hwmon numbers change between boots and when a driver reloads, so chips are found by name.
     fn discover(&mut self) {
         let mut chips: Vec<(u32, String, PathBuf)> = entries(&self.sys.join("class/hwmon"))

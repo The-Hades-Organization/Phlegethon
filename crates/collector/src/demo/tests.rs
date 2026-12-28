@@ -49,12 +49,12 @@ fn the_week_is_plausible_and_says_it_is_simulated() {
     }
     assert_eq!(w["hourly"]["temperature_2m"][15], 31.2);
 
-    for (id, seconds) in [("20261222-113007", 561), ("20261223-115007", 1190), ("20261227-131507", 1190)] {
+    for (id, seconds) in [("20261222-113007", 561), ("20261223-115007", 1430), ("20261227-131507", 1430)] {
         let log = fs::read_to_string(demo.logs().join(testlog_name(id))).unwrap();
         let samples: Vec<Vec<&str>> =
             log.lines().filter(|l| l.starts_with("2026")).map(|l| l.split(',').collect()).collect();
         assert_eq!(samples.len(), seconds, "{id}");
-        assert_eq!(log.lines().last().unwrap().starts_with("# CONCLUIDO | simulado"), seconds == 1190);
+        assert_eq!(log.lines().last().unwrap().starts_with("# CONCLUIDO | simulado"), seconds == 1430);
         assert!(!log.contains(ABORTED));
         for s in samples {
             // A test that crossed a cut-off would have been aborted.
