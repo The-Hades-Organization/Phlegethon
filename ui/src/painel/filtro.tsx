@@ -1,24 +1,21 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { ArrowLeftRight, CalendarRange, Dices, FlaskConical, FunnelX, Layers, type LucideIcon, SlidersHorizontal, Thermometer, X } from "lucide-react";
+import GlideSelect from "@/components/GlideSelect";
+import TrimRange from "@/components/TrimRange";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { DEMO, type Dia } from "@/lib/api";
 import { type Estado, urlDe, useMidia, useNav } from "./estado";
 import { ICONE_SENSOR, iconeUso } from "./pecas";
-import { janela, usosDe } from "./regras";
-import { ddmm, fase, nomeApp, NOME, nomeUso, plural, SENSORES } from "./texto";
+import { janela, maximaDe, usosDe } from "./regras";
+import { ddmm, ddmmaaaa, fase, nomeApp, NOME, nomeUso, plural, SENSORES, somaDias } from "./texto";
 
 type Opcao = { v: string; nome: string; icone?: LucideIcon; extra?: string; fora?: boolean };
 type Grupo = { titulo?: string; itens: Opcao[] };
 /** Seletor de uma opcao. `ativo` = fora do padrao: preenchido, com o valor escrito e um X proprio. */
 export function Campo({ icone: I, rotulo, valor, texto, grupos, mudar, ativo, limpar, largo }: { icone?: LucideIcon; rotulo: string; valor: string; texto: string; grupos: Grupo[]; mudar: (v: string) => void; ativo?: boolean; limpar?: () => void; largo?: boolean }) {
   return <div className="pn-campo" data-ativo={ativo || undefined} data-largo={largo || undefined}>
-    <Select value={valor || "_"} onValueChange={v => v != null && mudar(v === "_" ? "" : String(v))}>
-      <SelectTrigger aria-label={`${rotulo}: ${texto}`}>{I && <I aria-hidden />}<SelectValue>{() => <><span className="r">{rotulo}</span><span className="t">{texto}</span></>}</SelectValue></SelectTrigger>
-      <SelectContent className="pn pn-pop" alignItemWithTrigger={false} align="start">{grupos.filter(g => g.itens.length).map((g, i) => <SelectGroup key={g.titulo ?? i}>{i > 0 && <SelectSeparator />}{g.titulo && <SelectLabel>{g.titulo}</SelectLabel>}
-        {g.itens.map(o => <SelectItem key={o.v || "_"} value={o.v || "_"} disabled={o.fora}>{o.icone && <o.icone aria-hidden />}<span>{o.nome}</span>{o.extra && <span className="x">{o.extra}</span>}</SelectItem>)}</SelectGroup>)}</SelectContent>
-    </Select>
+    <GlideSelect value={valor} onChange={mudar} ariaLabel={`${rotulo}: ${texto}`} icon={I} prefix={rotulo} text={texto} popupClassName="pn pn-pop" groups={grupos.map(g => ({ title: g.titulo, items: g.itens.map(o => ({ value: o.v, label: o.nome, icon: o.icone, tag: o.extra, disabled: o.fora })) }))} />
     {ativo && limpar && <button type="button" className="pn-tira" aria-label={`Tirar filtro ${rotulo}: ${texto}`} onClick={limpar}><X aria-hidden /></button>}
   </div>;
 }
@@ -28,6 +25,14 @@ export type Qual = "p" | "uso" | "fase" | "s" | "com" | "tcom";
 export type Contra = { itens: Opcao[]; padrao: string };
 const PADRAO: Partial<Estado> = { p: "7", uso: "", s: "", fase: "", com: "", tcom: "" };
 
+/** Datas livres sobre os dias medidos: cada barra e a maxima de CPU ou GPU do dia, de 0 a 100 °C. As datas exatas continuam nos campos da barra. */
+function FaixaDias({ dias, p, mudar }: { dias: Dia[]; p: string; mudar: (p: string) => void }) {
+  const todos = useMemo(() => { const m = new Map(dias.map(d => [d.data, d])), l: { data: string; v: number | null }[] = []; for (let x = dias[0]?.data; x && x <= dias.at(-1)!.data && l.length < 4000; x = somaDias(x, 1)) { const d = m.get(x), v = d ? [maximaDe(d, "cpu"), maximaDe(d, "gpu")].filter(k => k != null) : []; l.push({ data: x, v: v.length ? Math.max(...v) / 100 : null }); } return l; }, [dias]);
+  const [de, ate] = p.split(".."), i = todos.findIndex(d => d.data >= de), j = todos.findLastIndex(d => d.data <= ate);
+  if (todos.length < 2) return null;
+  return <TrimRange samples={todos.map(d => d.v)} value={[i < 0 ? todos.length - 1 : i, Math.max(0, j)]} onCommit={([a, b]) => mudar(`${todos[a].data}..${todos[b].data}`)} format={n => ddmmaaaa(todos[n].data)} ariaLabel="Período" startLabel="Primeiro dia" endLabel="Último dia"
+    header={([a, b]) => <><b>{ddmm(todos[a].data)} a {ddmm(todos[b].data)}</b><span>{plural(b - a + 1, "dia", "dias")}</span><small>Barras: máxima de CPU ou GPU em cada dia</small></>} />;
+}
 /** A barra unica. Mostra so os campos que valem na tela; os outros continuam guardados na URL. */
 export function Barra({ campos, dias, plano, contra, efeito, memoria, usoAuto, children }: { campos: Qual[]; dias: Dia[]; plano: string[]; contra?: Contra; efeito?: ReactNode; memoria?: boolean; usoAuto?: string; children?: ReactNode }) {
   const { e, filtrar } = useNav(), estreito = useMidia("(max-width: 760px)"), [aberta, abre] = useState(false);
@@ -48,12 +53,13 @@ export function Barra({ campos, dias, plano, contra, efeito, memoria, usoAuto, c
   }
   const ks = campos.filter(k => feito[k]), ativos = ks.filter(k => feito[k].ativo), limpa = ativos.length > 0 && <Button variant="ghost" onClick={() => filtrar(PADRAO)}><FunnelX aria-hidden />Limpar filtros</Button>;
   const datas = campos.includes("p") && livre && <span className="pn-datas">{(["De", "Até"] as const).map((r, i) => { const v = e.p.split(".."); return <label key={r}>{r}<input type="date" value={v[i]} max={ref} onChange={ev => { const n = ev.target.value; if (!n) return; const w = [...v]; w[i] = n; filtrar({ p: w.join("..") }); }} /></label>; })}</span>;
+  const faixa = datas && <FaixaDias dias={dias} p={e.p} mudar={p => filtrar({ p })} />;
   if (!ks.length && !children) return null;
-  return <div className="pn-filtros" role="group" aria-label="Filtros"><div className="pn-filtros-dentro">
+  return <><div className="pn-filtros" role="group" aria-label="Filtros"><div className="pn-filtros-dentro">
     {estreito ? ks.length > 0 && <div className="pn-filtros-cel"><Sheet open={aberta} onOpenChange={abre}><SheetTrigger render={<Button variant="outline" />}><SlidersHorizontal aria-hidden />Filtros{ativos.length ? ` (${ativos.length})` : ""}</SheetTrigger>
-      <SheetContent side="bottom" className="pn pn-folha" showCloseButton={false}><SheetHeader><SheetTitle>Filtros</SheetTitle><SheetDescription>{efeito ?? "Valem para a tela aberta e ficam guardados ao trocar de aba."}</SheetDescription></SheetHeader><div className="pn-folha-campos">{ks.map(k => feito[k].no)}{datas}</div><div className="pn-folha-pe">{limpa}<Button onClick={() => abre(false)}>Ver resultado</Button></div></SheetContent></Sheet>
+      <SheetContent side="bottom" className="pn pn-folha" showCloseButton={false}><SheetHeader><SheetTitle>Filtros</SheetTitle><SheetDescription>{efeito ?? "Valem para a tela aberta e ficam guardados ao trocar de aba."}</SheetDescription></SheetHeader><div className="pn-folha-campos">{ks.map(k => feito[k].no)}{datas}{faixa}</div><div className="pn-folha-pe">{limpa}<Button onClick={() => abre(false)}>Ver resultado</Button></div></SheetContent></Sheet>
       {ativos.map(k => <span key={k} className="pn-etiqueta">{feito[k].texto}<button type="button" aria-label={`Tirar filtro ${feito[k].texto}`} onClick={() => filtrar({ [k]: PADRAO[k] })}><X aria-hidden /></button></span>)}</div>
       : <>{ks.map(k => feito[k].no)}{datas}{limpa}</>}
     <span className="pn-efeito" aria-live="polite">{efeito}</span>{children && <span className="pn-filtros-fim">{children}</span>}
-  </div></div>;
+  </div></div>{!estreito && faixa && <div className="pn-periodo">{faixa}</div>}</>;
 }

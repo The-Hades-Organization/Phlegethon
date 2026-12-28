@@ -32,6 +32,7 @@ It is for someone who changed a cooler, cleaned the case or had a freeze in the 
 - **Groups by day and by app.** Each app gets the minutes it was in focus, on Hyprland. Each Steam game that is open gets its own numbers, with the minutes in focus apart from the ones in the background.
 - **Compares what is comparable.** Idle with idle, and a game with itself. The measured difference and the one without the change in outdoor temperature appear side by side.
 - **Tests under load.** Eight phases in 20 minutes, with temperature cut-offs, a watchdog and a log that survives a power cut.
+- **Exports what is on screen.** Each tab saves its report as PDF, CSV or JSON, with the filters in use.
 - **Says what it does not know.** A log without an end is shown as a freeze or a loss of power, never with a cause. Simulated data always carries a label.
 
 ## Install
@@ -99,13 +100,14 @@ The history shows which programs you use and when. It stays in `~/.local/share/p
 | [Architecture](docs/architecture.md) | Crates, decisions, the local API |
 | [Data](docs/data.md) | What is recorded, where, how much it takes, configuration |
 | [Load test](docs/load-test.md) | Phases, cut-offs, how to read a result |
+| [Exporting](docs/export.md) | PDF, CSV and JSON reports, and their fields |
 
 ## Contributing
 
 Issues and pull requests are welcome in English or Brazilian Portuguese. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. CI runs:
 
 ```sh
-(cd ui && bun install --frozen-lockfile && bun run check && bun run build)
+(cd ui && bun install --frozen-lockfile && bun run check && bun run test && bun run build)
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked

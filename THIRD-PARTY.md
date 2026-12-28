@@ -4,7 +4,7 @@ Phlegethon is under the [MIT License](LICENSE). The parts below keep their own.
 
 ## React Bits
 
-The animated components in `ui/src/components/`, outside `ui/`, come from [React Bits](https://github.com/DavidHDev/react-bits), some of them modified. They are here as part of the Phlegethon panel. Under their license you may not sell or redistribute the components themselves: to use them in your own project, get them from React Bits.
+The animated components and backgrounds in `ui/src/components/`, outside `ui/`, come from [React Bits](https://github.com/DavidHDev/react-bits), some of them modified. They are here as part of the Phlegethon panel. Under their license you may not sell or redistribute the components themselves: to use them in your own project, get them from React Bits.
 
 MIT + Commons Clause License Condition v1.0
 
@@ -39,5 +39,6 @@ SOFTWARE.
 ## Others
 
 - Components in `ui/src/components/ui/` from [shadcn/ui](https://github.com/shadcn-ui/ui), MIT.
-- [Geist](https://github.com/vercel/geist-font), SIL Open Font License 1.1. The banner also uses outlines of [Marcellus](https://fonts.google.com/specimen/Marcellus), SIL Open Font License 1.1.
+- PDF reports by [jsPDF](https://github.com/parallax/jsPDF) and [jspdf-autotable](https://github.com/simonbengtsson/jsPDF-AutoTable), MIT. They bring fflate, fast-png, iobuffer and @babel/runtime, MIT, and pako, MIT and Zlib.
+- [Geist](https://github.com/vercel/geist-font), SIL Open Font License 1.1. `ui/src/painel/exportar/fontes/` has two static weights of it, for the PDF. The banner also uses outlines of [Marcellus](https://fonts.google.com/specimen/Marcellus), SIL Open Font License 1.1.
 - Outdoor temperature by [Open-Meteo.com](https://open-meteo.com/), CC BY 4.0. It is fetched by your machine, only if you set a location.

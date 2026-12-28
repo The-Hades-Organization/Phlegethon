@@ -32,6 +32,7 @@ O Phlegethon guarda o histórico de saúde de um PC com Linux. Ele mede CPU, GPU
 - **Agrupa por dia e por programa.** Cada programa recebe os minutos em que ficou em foco, no Hyprland. Cada jogo da Steam aberto tem os próprios números, com os minutos em foco separados dos minutos em segundo plano.
 - **Compara o que é comparável.** Máquina sem uso com máquina sem uso, e um jogo com ele mesmo. A diferença medida e a que desconta o ar de fora aparecem lado a lado.
 - **Testa sob carga.** Oito fases em 20 minutos, com cortes por temperatura, um vigia e um registro que sobrevive a queda de energia.
+- **Exporta o que está na tela.** Cada aba salva o relatório em PDF, CSV ou JSON, com os filtros em uso.
 - **Diz o que não sabe.** Um registro sem fim aparece como travamento ou perda de energia, nunca com uma causa. Dado simulado sempre vem identificado.
 
 ## Instalação
@@ -99,13 +100,14 @@ O histórico mostra quais programas você usa e quando. Ele fica em `~/.local/sh
 | [Arquitetura](docs/architecture.md) | Crates, decisões e a API local |
 | [Dados](docs/data.md) | O que é gravado, onde, quanto ocupa e a configuração |
 | [Teste de carga](docs/load-test.md) | Fases, cortes e como ler o resultado |
+| [Exportação](docs/export.md) | Relatórios em PDF, CSV e JSON, e seus campos |
 
 ## Como contribuir
 
 Issues e pull requests são bem-vindos em português ou inglês. Leia antes o [CONTRIBUTING.md](CONTRIBUTING.md). O CI roda:
 
 ```sh
-(cd ui && bun install --frozen-lockfile && bun run check && bun run build)
+(cd ui && bun install --frozen-lockfile && bun run check && bun run test && bun run build)
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked

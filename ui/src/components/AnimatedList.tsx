@@ -5,6 +5,7 @@
 // animate, motion runs on the Web Animations API (nothing left inline, no loop at rest) and no listener is global.
 
 import { useLayoutEffect, useRef, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react';
+import { calm } from '@/lib/calm';
 
 type Animation = 'pop' | 'slide' | 'fade';
 
@@ -25,24 +26,22 @@ interface AnimatedListProps extends HTMLAttributes<HTMLDivElement> {
 
 const HIDDEN: Record<Animation, string> = {
   pop: 'translate3d(0, 12px, 0) scale(0.8)',
-  slide: 'translate3d(0, 14px, 0)',
+  slide: 'translate3d(0, 26px, 0)',
   fade: 'translate3d(0, 4px, 0)'
 };
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const SPRING =
   'linear(0, 0.0603, 0.2033, 0.3821, 0.5633, 0.7258, 0.8584, 0.9574, 1.0242, 1.0634, 1.0809, 1.0828, 1.0747, 1.0613, 1.046, 1.0313, 1.0186, 1.0085, 1.0012, 0.9965, 0.994, 0.9931, 0.9933, 0.9941, 0.9953, 0.9966, 0.9978, 0.9988, 1)';
-const MAX_CASCADE = 180;
+const MAX_CASCADE = 240;
 const FOCUSABLE = 'a[href], button:not([disabled])';
-
-const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const AnimatedList = ({
   children,
   animation = 'slide',
   entrance = true,
   stagger = 0.03,
-  duration = 260,
-  initialOpacity = 0.4,
+  duration = 340,
+  initialOpacity = 0.15,
   ring = false,
   enableArrowNavigation = false,
   className = '',

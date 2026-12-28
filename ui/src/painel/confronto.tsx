@@ -3,7 +3,7 @@ import { type ReactNode, useState } from "react";
 import { ArrowRight, ChevronDown } from "lucide-react";
 import AnimatedList from "@/components/AnimatedList";
 import CountUp from "@/components/CountUp";
-import SpotlightCard from "@/components/SpotlightCard";
+import BorderGlow from "@/components/BorderGlow";
 import { Button } from "@/components/ui/button";
 import type { Veredito } from "@/lib/api";
 import { Ar, Dica, Julgamento, NomeSensor, Simulado } from "./pecas";
@@ -30,7 +30,7 @@ export function Confronto({ titulo, antes, depois, ambiente, itens, curto, frase
   const [abertas, abre] = useState(false), ord = recolher ? porMudanca(itens) : itens, iguais = recolher ? ord.filter(i => i.veredito === "estavel") : [], mudou = recolher ? ord.filter(i => i.veredito !== "estavel") : ord, vis = abertas ? ord : mudou;
   const v = itens.flatMap(i => [i.antes, i.depois, ...(ambiente == null ? [] : [i.antes + ambiente])]), de = Math.floor((Math.min(...v) - 2) / 10) * 10, ate = Math.max(95, Math.ceil(Math.max(...v) + 1)), marcas: number[] = []; for (let t = de; t <= 90; t += ate - de > 50 ? 20 : 10) marcas.push(t);
   const grupos = itens.some(i => i.grupo), oposto = grupos ? null : explicaOposto(itens);
-  return <SpotlightCard as="section" className="pn-confronto" data-item={item} spotlightColor="var(--realce)" intensity={0.12} borderGlow={0.7} spotlightSize={320} smoothing={0.15} flare={false} data-curto={curto || undefined}>
+  return <BorderGlow as="section" className="pn-confronto" data-item={item} data-curto={curto || undefined} sweep={itens.map(i => `${i.chave} ${i.antes} ${i.depois}`).join()}>
     <header><h3>{titulo}</h3><Simulado /></header>
     {frase && <p className="pn-texto">{frase}</p>}
     <div className="pn-lados"><span><small>Antes</small><b>{antes.nome}</b>{antes.sub && <span>{antes.sub}</span>}</span><ArrowRight aria-hidden /><span><small>Depois</small><b>{depois.nome}</b>{depois.sub && <span>{depois.sub}</span>}</span><Ar>{ambiente == null ? "Sem dado do ar de fora: vale só a diferença medida" : textoAr(ambiente)}</Ar></div>
@@ -41,7 +41,7 @@ export function Confronto({ titulo, antes, depois, ambiente, itens, curto, frase
     {oposto && <p className="pn-apoio">{oposto}</p>}
     {chave && <ul className="pn-legenda pn-chave"><li><i className="k antes" aria-hidden />antes</li><li><i className="k depois" aria-hidden />depois</li>{ambiente != null && <li><i className="k esp" aria-hidden />esperado só pelo ar de fora</li>}<li><i className="k lim" aria-hidden />limite</li><li>Só conta como mudança a partir de 2 °C.</li></ul>}
     {pe}
-  </SpotlightCard>;
+  </BorderGlow>;
 }
 /** Linhas do Confronto a partir da resposta da API, com o filtro de sensor. */
 export const linhas = <T extends Medida>(l: T[], S: Sensor[], extra?: (i: T) => Partial<LinhaC>): LinhaC[] => l.filter(i => S.includes(i.sensor)).map(i => ({ ...i, chave: i.sensor, ...extra?.(i) }));

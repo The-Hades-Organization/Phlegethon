@@ -4,14 +4,17 @@ import { ArrowLeft, ChevronLeft, ChevronRight, GitCompareArrows } from "lucide-r
 import AnimatedList from "@/components/AnimatedList";
 import FadeContent from "@/components/FadeContent";
 import SplitFlapText from "@/components/SplitFlapText";
+import BorderGlow from "@/components/BorderGlow";
 import { Button } from "@/components/ui/button";
+import { calm } from "@/lib/calm";
 import { DEMO, type Contexto, type Dia, type ItemDia, type Recorte, type Rodada } from "@/lib/api";
 import { Abertura, Aberto, Frases, Maximas, Pagina, SerieUso } from "./comuns";
 import { ambienteDe, Confronto, linhas, Resumido } from "./confronto";
 import { Sentido, urlDe, useNav, usePedido, usePedidos } from "./estado";
+import { Exportar, relatorioDia, relatorioDias } from "./exportar";
 import { type Contra, Barra } from "./filtro";
 import { Horas, LegendaLinha, LinhaCurta, LinhaDetalhe } from "./linha";
-import { Alternar, dominio, eixoW, Espera, Falta, Grafico, Legenda, limitesDe, limiteW, type Linha, Maxima, NomeUso, Selo, type Serie, Simulado, Tabela, TERMICAS, valor } from "./pecas";
+import { Alternar, dominio, eixoW, Espera, Falta, Grafico, Legenda, limitesDe, limiteW, type Linha, Maxima, NomeUso, Selo, type Serie, Simulado, Tabela, TERMICAS, Titulo, valor } from "./pecas";
 import { abertoDia, anteriorCom, concluir, concluirDia, ehJogo, fraseItens, frasesDia, janela, maximaDe, onde, porPeso, resumirDia, resumirPeriodo, tempoUso, temUso, testesDo, valores, verbo } from "./regras";
 import { ddmm, ddmmaaaa, diaCurto, duracao, fase, hhmm, hoje, hora, LIMITE, minutoDe, NB, nomeApp, NOME, nomeUso, num, plural, type Sensor, SENSORES, sensoresDe, tempo } from "./texto";
 import "./dias.css";
@@ -20,7 +23,7 @@ import "./dias.css";
 let visto = "", passo: { de: string; para: string; lado: "antes" | "depois" } | null = null;
 /** A data clicada na lista vira a data do cabecalho, e volta para a mesma linha. Sem suporte no navegador, troca direto. */
 function levar(troca: () => void) {
-  if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return troca();
+  if (!document.startViewTransition || calm()) return troca();
   document.documentElement.dataset.levaDia = "";
   document.startViewTransition(() => flushSync(troca)).finished.finally(() => delete document.documentElement.dataset.levaDia);
 }
@@ -55,6 +58,7 @@ export function DiasLista({ dias, rs, plano }: Base) {
   const pico = (f: (d: Dia) => number | null) => { const o = D.map(d => ({ v: f(d), d })).filter(x => x.v != null).sort((a, b) => b.v! - a.v!)[0]; return { v: o?.v ?? null, quando: o && D.length > 1 ? `em ${ddmm(o.d.data)}` : undefined }; };
   const serie = e.uso || (D.filter(d => d.ocioso).length > 1 ? "ocioso" : porPeso(ult ?? dias.at(-1)!).find(u => valores(ult ?? dias.at(-1)!, u.app))?.app ?? "ocioso");
   const efeito = !D.length ? "Nenhum dia medido neste período" : e.uso ? (com.length ? `${com.length} de ${plural(D.length, "dia", "dias")} com ${nomeUso(e.uso)}` : "") : plural(D.length, "dia medido", "dias medidos");
+  const titulo = r?.titulo ?? "Nenhum dia medido neste período.", apoio = r ? [r.pesou, ultima].filter(x => x != null && x !== "") as string[] : [], picos = { cpu: pico(d => maximaDe(d, "cpu")), gpu: pico(d => maximaDe(d, "gpu")), ssd: pico(d => maximaDe(d, "ssd")) }, w = pico(d => d.metricas.gpuW?.max ?? null);
   const meses = D.length > 31 ? [...new Set(ordem.map(d => d.data.slice(0, 7)))] : null;
   const tabela = (l: Dia[]) => <table className="pn-dias"><thead><tr><th scope="col">Dia</th><th scope="col" className="lin"><span className="sr-only">Linha do dia, de 0 a 24 horas</span><Horas /></th><th scope="col">O que mais pesou</th>{C.map(c => <th key={c.nome} scope="col" data-num="">{c.nome}</th>)}<th scope="col" data-num="">Ar de fora,{NB}°C</th><th scope="col">Melhorou ou piorou?</th><th aria-hidden /></tr></thead>
     <tbody>{l.map(d => { const c = concluirDia(d, testesDo(d.data, rs)), u = porPeso(d)[0], m = muda(d); return <tr key={d.data} data-item={d.data} data-some={e.uso && !temUso(d, e.uso) ? "" : undefined}>
@@ -65,16 +69,16 @@ export function DiasLista({ dias, rs, plano }: Base) {
       <td data-num="" data-l="Ar de fora, °C">{d.clima ? num(d.clima.media) : <Falta de="dado" />}</td>
       <td data-l="Mudou?" className="mud">{!m ? <span className="pn-falta">{e.uso && !temUso(d, e.uso) ? "sem este uso" : alvos.some(x => x.d === d) ? "primeiro dia para comparar" : "abra o dia para ver"}</span> : m.itens === undefined ? <span className="pn-falta">comparando…</span> : !m.itens?.length ? <span className="pn-falta">não deu para comparar</span> : !m.itens.some(i => S.includes(i.sensor)) ? <span className="pn-falta">sem leitura para comparar</span> : <><Resumido itens={m.itens.filter(i => S.includes(i.sensor))} /><small>{onde(m.uso, ehJogo(dias, m.uso))}, em relação a {ddmm(m.ant.data)}</small></>}</td>
       <td className="seta" aria-hidden><ChevronRight /></td></tr>; })}</tbody></table>;
-  return <><Barra campos={["p", "uso", "s"]} dias={dias} plano={plano} efeito={efeito} memoria />
-    <Abertura titulo={r?.titulo ?? "Nenhum dia medido neste período."} resumo={r ? <>{r.pesou && <p>{r.pesou}</p>}{ultima && <p>{ultima}</p>}</> : <p><Button onClick={() => filtrar({ p: "tudo" })}>Ver todo o período</Button></p>}
-      lado={D.length ? <Maximas titulo={D.length > 1 ? "Máximas do período" : `Máximas de ${ddmm(D[0].data)}`} S={S} picos={{ cpu: pico(d => maximaDe(d, "cpu")), gpu: pico(d => maximaDe(d, "gpu")), ssd: pico(d => maximaDe(d, "ssd")) }} w={pico(d => d.metricas.gpuW?.max ?? null)} /> : undefined} />
+  return <><Barra campos={["p", "uso", "s"]} dias={dias} plano={plano} efeito={efeito} memoria><Exportar motivo={!D.length ? "Nenhum dia medido neste período." : alvos.some(x => x.a && muda(x.d)?.itens === undefined) ? "Ainda comparando os dias. Tente de novo em instantes." : null} relatorio={() => relatorioDias({ e, dias, rs, de, ate, D, S, serie, muda, comparados: alvos.map(x => x.d), titulo, apoio, picos, w })} /></Barra>
+    <Abertura titulo={titulo} resumo={r ? <>{apoio.map(x => <p key={x}>{x}</p>)}</> : <p><Button onClick={() => filtrar({ p: "tudo" })}>Ver todo o período</Button></p>}
+      lado={D.length ? <Maximas titulo={D.length > 1 ? "Máximas do período" : `Máximas de ${ddmm(D[0].data)}`} S={S} picos={picos} w={w} /> : undefined} />
     {D.length > 0 && <Pagina>
-      <section className="pn-secao"><div className="pn-cab"><h2>Dia a dia</h2><Simulado /><LegendaLinha /></div>
+      <section className="pn-secao"><div className="pn-cab"><Titulo>Dia a dia</Titulo><Simulado /><LegendaLinha /></div>
         {dias.length < 2 && <p className="pn-apoio">Medição desde {ddmmaaaa(dias[0].data)}. Ainda não há outro dia para comparar. {!DEMO && <a href="?demo=1">Ver exemplo com dados simulados</a>}</p>}
         {e.uso && !com.length ? <div className="pn-vazio"><p>Nenhum dos {plural(D.length, "dia", "dias")} teve {nomeUso(e.uso)}.</p><Button variant="outline" onClick={() => filtrar({ p: "tudo" })}>Ver todo o período</Button><Button variant="ghost" onClick={() => filtrar({ uso: "" })}>Mostrar todos os usos</Button></div>
           : <div ref={lista}><AnimatedList className="pn-lista-dias" entrance={!volta && !deOutraAba} ring enableArrowNavigation>{meses ? meses.map((m, i) => { const l = ordem.filter(d => d.data.startsWith(m)), x = l.map(d => concluirDia(d, testesDo(d.data, rs)).tom); return <details key={m} open={i === 0} className="pn-mes"><summary><b>{new Date(m + "-15T12:00:00Z").toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</b><span>{plural(l.length, "dia", "dias")}</span><span>{plural(x.filter(t => t === "parada").length, "dia com parada inesperada", "dias com parada inesperada")}</span><span>{plural(x.filter(t => t === "alta" || t === "limite").length, "dia com temperatura alta", "dias com temperatura alta")}</span></summary>{tabela(l)}</details>; }) : tabela(ordem)}</AnimatedList></div>}
         <p className="pn-nota">Esquentou: CPU ou GPU a partir de 80 °C, ou SSD a partir de 70 °C. Espaço vazio na linha: nenhum jogo ou app na tela, ou máquina sem medição.</p></section>
-      <section className="pn-secao"><div className="pn-cab"><h2>{onde(serie, ehJogo(dias, serie))}, ao longo dos dias</h2>{D.filter(d => valores(d, serie)).length > 1 && <Button variant="outline" onClick={() => abrir({ v: "comparar", modo: "uso", uso: serie, dia: "", com: "", para: "" })}><GitCompareArrows aria-hidden />Comparar dois dias</Button>}</div>
+      <section className="pn-secao"><div className="pn-cab"><Titulo>{`${onde(serie, ehJogo(dias, serie))}, ao longo dos dias`}</Titulo>{D.filter(d => valores(d, serie)).length > 1 && <Button variant="outline" onClick={() => abrir({ v: "comparar", modo: "uso", uso: serie, dia: "", com: "", para: "" })}><GitCompareArrows aria-hidden />Comparar dois dias</Button>}</div>
         <p className="pn-apoio">{e.uso ? (jogo ? "A comparação entre dias usa só os minutos jogando." : "O mesmo uso em cada dia.") : `${serie === "ocioso" ? "Em repouso quase nada está rodando, então é a comparação mais justa entre dias." : "É o uso que mais pesou no último dia."} Escolha outro no filtro Uso.`}</p>
         <SerieUso dias={dias} de={de < dias[0].data ? dias[0].data : de} ate={ate} uso={serie} jogo={ehJogo(dias, serie)} S={S} /></section>
     </Pagina>}</>;
@@ -111,7 +115,7 @@ const juntar = (ts: number[]) => ts.reduce<{ de: number; ate: number }[]>((l, t)
 function Pesou({ d, sel, escolher }: { d: Dia; sel: string; escolher: (u: string) => void }) {
   const us = [...porPeso(d), ...d.usos.filter(u => !u.medidos)], [tudo, set] = useState(false), v = tudo ? us : us.slice(0, 4);
   const cel = (r: Recorte | Contexto | null) => (!r || !r.medidos ? <td colSpan={4} className="pn-falta">sem medição</td> : r.medidos < 5 ? <td colSpan={4} className="pn-falta">só {plural(r.medidos, "minuto medido", "minutos medidos")}: pouco para uma média</td> : <>{SENSORES.map(s => <td key={s} data-num="">{valor(r[s]?.media)}</td>)}<td data-num="">{valor(r.gpuW?.media, 0)}</td></>);
-  return <section><div className="pn-cab"><h2>O que pesou</h2></div>
+  return <section><div className="pn-cab"><Titulo>O que pesou</Titulo></div>
     <AnimatedList entrance={false} className="pn-rolagem pn-pesou" tabIndex={0} role="region" aria-label="Jogos e apps do dia"><table><thead><tr><th scope="col">Uso</th>{SENSORES.map(s => <th key={s} scope="col" data-num="">{NOME[s]}, °C</th>)}<th scope="col" data-num="">GPU, W</th></tr></thead>
       {v.map(u => { const j = Math.min(u.minutosFoco, u.minutos); return <tbody key={u.app} data-item={u.app} data-sel={sel === u.app || undefined}><tr><th scope="row" colSpan={u.deteccao === "processo" ? 5 : 1}><button type="button" className="pn-uso-b" aria-pressed={sel === u.app} onClick={() => escolher(sel === u.app ? "" : u.app)}><NomeUso uso={u.app} categoria={u.categoria ?? undefined}><b>{nomeApp(u.app)}</b></NomeUso><small>{u.deteccao === "processo" ? `aberto ${duracao(u.minutos)}` : duracao(u.minutos)}</small></button>
         {u.deteccao === "processo" && <span className="pn-prop" title={tempoUso(u)}><i style={{ width: `${(j / Math.max(1, u.minutos)) * 100}%` }} /></span>}</th>{u.deteccao === "foco" && cel(u)}</tr>
@@ -120,12 +124,16 @@ function Pesou({ d, sel, escolher }: { d: Dia; sel: string; escolher: (u: string
     <p className="pn-nota">Temperaturas médias. Com um jogo aberto, o minuto conta para o jogo, mesmo em segundo plano. Sem jogo aberto, conta para o app que ficou mais tempo na tela. Nomes e tempos na tela são medidos pelo próprio Phlegethon.</p></section>;
 }
 /** Um Confronto curto por uso, cada um com o dia anterior que teve o mesmo uso, ou com o dia escolhido. */
-function Comparado({ d, dias, S }: { d: Dia; dias: Dia[]; S: Sensor[] }) {
-  const { e, abrir } = useNav(), usos = (e.uso ? [e.uso] : ["ocioso", ...porPeso(d).map(u => u.app)]).filter(u => valores(d, u)).slice(0, 4), fixo = dias.find(x => x.data === e.com && x.data < d.data);
+function useComparado(d: Dia, dias: Dia[]) {
+  const { e } = useNav(), usos = (e.uso ? [e.uso] : ["ocioso", ...porPeso(d).map(u => u.app)]).filter(u => valores(d, u)).slice(0, 4), fixo = dias.find(x => x.data === e.com && x.data < d.data);
   const pares = usos.flatMap(uso => { const ant = fixo ? (valores(fixo, uso) ? fixo : null) : anteriorCom(dias, d, uso); return ant ? [{ uso, ant }] : []; }), ler = usePedidos<ItemDia[]>(pares.map(p => parDe(p.ant.data, d.data)));
-  return <section className="pn-secao"><div className="pn-cab"><h2>{fixo ? `Comparado com ${ddmm(fixo.data)}` : "Comparado com dias de mesmo uso"}</h2>{pares.length > 0 && <Button variant="outline" onClick={() => abrir({ v: "comparar", modo: "dia", para: d.data, com: fixo?.data ?? (pares[1] ?? pares[0]).ant.data, dia: "" })}><GitCompareArrows aria-hidden />Abrir comparação</Button>}</div>
+  return { fixo, usos, pares: pares.map(p => { const l = ler(parDe(p.ant.data, d.data)); return { ...p, itens: l && doUso(l, p.uso) }; }) };
+}
+function Comparado({ d, dias, S, usos, pares, fixo }: { d: Dia; dias: Dia[]; S: Sensor[] } & ReturnType<typeof useComparado>) {
+  const { e, abrir } = useNav();
+  return <section className="pn-secao"><div className="pn-cab"><Titulo>{fixo ? `Comparado com ${ddmm(fixo.data)}` : "Comparado com dias de mesmo uso"}</Titulo>{pares.length > 0 && <Button variant="outline" onClick={() => abrir({ v: "comparar", modo: "dia", para: d.data, com: fixo?.data ?? (pares[1] ?? pares[0]).ant.data, dia: "" })}><GitCompareArrows aria-hidden />Abrir comparação</Button>}</div>
     {!pares.length ? <p className="pn-vazio">{!usos.length ? `${e.uso ? nomeUso(e.uso) : "Nenhum uso"} ${e.uso ? "não tem" : "tem"} 5 minutos medidos em ${ddmm(d.data)}.` : fixo ? `${ddmm(fixo.data)} e ${ddmm(d.data)} não têm uso em comum com pelo menos 5 minutos medidos.` : "Nenhum dia anterior tem pelo menos 5 minutos do mesmo uso."}</p>
-      : <div className="pn-confrontos">{pares.map(({ uso, ant }) => { const l = ler(parDe(ant.data, d.data)); if (l === undefined) return <Espera key={uso} texto="Comparando os dois dias…" alto={10} />; if (!l) return <p key={uso} className="pn-vazio">Não deu para comparar {nomeUso(uso)} agora.</p>; return <BlocoUso key={uso} curto={pares.length > 1} uso={uso} itens={doUso(l, uso)} a={ant} b={d} S={S} jogo={ehJogo(dias, uso)} />; })}</div>}</section>;
+      : <div className="pn-confrontos">{pares.map(({ uso, ant, itens: l }) => { if (l === undefined) return <Espera key={uso} texto="Comparando os dois dias…" alto={10} />; if (!l) return <p key={uso} className="pn-vazio">Não deu para comparar {nomeUso(uso)} agora.</p>; return <BlocoUso key={uso} curto={pares.length > 1} uso={uso} itens={l} a={ant} b={d} S={S} jogo={ehJogo(dias, uso)} />; })}</div>}</section>;
 }
 export function BlocoUso({ uso, itens, a, b, S, jogo, curto, chave }: { uso: string; itens: ItemDia[]; a: Dia; b: Dia; S: Sensor[]; jogo: boolean; curto?: boolean; chave?: boolean }) {
   if (!itens.length) return null;
@@ -148,20 +156,22 @@ export function UmDia({ dias, rs, plano, d }: Base & { d: Dia }) {
   useEffect(() => { setRotulo(diaCurto(d.data)); return () => { visto = d.data; passo = null; }; }, [d.data]);
   // cada dia e uma tela nova: sem isto, quem usa teclado perde o botao a cada passo
   useLayoutEffect(() => { if (veio && document.activeElement === document.body) (topo.current?.querySelector<HTMLElement>(`[data-passo=${veio.lado}]:not(:disabled)`) ?? topo.current?.querySelector<HTMLElement>("[data-passo]:not(:disabled)"))?.focus({ preventScroll: true }); }, []);
+  const comparado = useComparado(d, dias), apoio = [resumirDia(d)], picos = { cpu: { v: maximaDe(d, "cpu") }, gpu: { v: maximaDe(d, "gpu") }, ssd: { v: maximaDe(d, "ssd") } }, w = { v: d.metricas.gpuW?.max ?? null };
   const Corpo = veio ? FadeContent : Pagina;
   const vai = (n: number) => { setSel(""); passo = { de: d.data, para: dias[n].data, lado: n < i ? "antes" : "depois" }; abrir({ dia: dias[n].data }); }, escolheUso = (u: string) => { setSel(""); filtrar({ uso: u }); };
-  return <><Barra campos={["uso", "s", "com"]} dias={dias} plano={plano} contra={contra} memoria efeito={e.uso ? (usoSel ? tempoUso(usoSel) : e.uso === "ocioso" ? (d.ocioso ? `${duracao(d.ocioso.minutos)} em repouso` : "Menos de 5 minutos em repouso neste dia") : `${nomeUso(e.uso)} não apareceu neste dia`) : undefined} />
-    <Abertura titulo={c.titulo} resumo={<p>{resumirDia(d)}</p>} topo={<><Button variant="ghost" onClick={() => { visto = d.data; levar(() => abrir({ dia: "" })); }}><ArrowLeft aria-hidden />Dias</Button><span className="pn-passos" ref={topo}><Button variant="ghost" size="icon" aria-label="Dia anterior" data-passo="antes" disabled={i <= 0} onClick={() => vai(i - 1)}><ChevronLeft aria-hidden /></Button><b className="pn-dia-nome"><SplitFlapText text={rotulo} intro={false} padTo={0} flipsPerChar={0} flipDuration={0.26} stagger={0.02} order={veio?.lado === "antes" ? "right" : "left"} tileStyle="minimal" depth={0} gap={0} fontSize="1em" textColor="currentColor" /></b><Button variant="ghost" size="icon" aria-label="Dia seguinte" data-passo="depois" disabled={i >= dias.length - 1} onClick={() => vai(i + 1)}><ChevronRight aria-hidden /></Button></span><Selo tom={c.tom}>{c.selo}</Selo></>}
-      lado={<Maximas titulo="Máximas do dia" S={S} picos={{ cpu: { v: maximaDe(d, "cpu") }, gpu: { v: maximaDe(d, "gpu") }, ssd: { v: maximaDe(d, "ssd") } }} w={{ v: d.metricas.gpuW?.max ?? null }} />} />
+  return <><Barra campos={["uso", "s", "com"]} dias={dias} plano={plano} contra={contra} memoria efeito={e.uso ? (usoSel ? tempoUso(usoSel) : e.uso === "ocioso" ? (d.ocioso ? `${duracao(d.ocioso.minutos)} em repouso` : "Menos de 5 minutos em repouso neste dia") : `${nomeUso(e.uso)} não apareceu neste dia`) : undefined}><Exportar motivo={!cv ? (q.erro ? "Não deu para carregar as leituras deste dia." : "Ainda carregando as leituras deste dia.") : comparado.pares.some(p => p.itens === undefined) ? "Ainda comparando os dias. Tente de novo em instantes." : null}
+    relatorio={() => relatorioDia({ e, d, dias, testes, S, quadros: Q.map(z => ({ ...z, y: eixoDe(z, cv!.out) })), linhas: cv!.out, X, pico, pares: comparado.pares, fixo: comparado.fixo, resultado: fr, emAberto: abertoDia(d, comparou, dias[0]), selo: c.selo, titulo: c.titulo, apoio, picos, w })} /></Barra>
+    <Abertura titulo={c.titulo} resumo={<p>{apoio[0]}</p>} topo={<><Button variant="ghost" onClick={() => { visto = d.data; levar(() => abrir({ dia: "" })); }}><ArrowLeft aria-hidden />Dias</Button><span className="pn-passos" ref={topo}><Button variant="ghost" size="icon" aria-label="Dia anterior" data-passo="antes" disabled={i <= 0} onClick={() => vai(i - 1)}><ChevronLeft aria-hidden /></Button><b className="pn-dia-nome"><SplitFlapText text={rotulo} intro={false} padTo={0} flipsPerChar={0} flipDuration={0.26} stagger={0.02} order={veio?.lado === "antes" ? "right" : "left"} tileStyle="minimal" depth={0} gap={0} fontSize="1em" textColor="currentColor" /></b><Button variant="ghost" size="icon" aria-label="Dia seguinte" data-passo="depois" disabled={i >= dias.length - 1} onClick={() => vai(i + 1)}><ChevronRight aria-hidden /></Button></span><Selo tom={c.tom}>{c.selo}</Selo></>}
+      lado={<Maximas titulo="Máximas do dia" S={S} picos={picos} w={w} />} />
     <Corpo className="pn-pagina" {...(veio && { duration: 0.28, initialOpacity: 0.35 })}><div className="pn-duas">
-      <div className="pn-esq"><section><div className="pn-cab"><h2>Como foi o dia</h2></div><Frases itens={fr} sel={sel} escolher={x => { setSel(x); if (x && matchMedia("(max-width: 1079px)").matches) document.getElementById("pn-curva")?.scrollIntoView({ block: "start" }); }} />
+      <div className="pn-esq"><section><div className="pn-cab"><Titulo>Como foi o dia</Titulo></div><Frases itens={fr} sel={sel} escolher={x => { setSel(x); if (x && matchMedia("(max-width: 1079px)").matches) document.getElementById("pn-curva")?.scrollIntoView({ block: "start" }); }} />
         {testes.length > 0 && <ul className="pn-testes-dia">{testes.map(t => { const k = concluir(t); return <li key={t.id}><b>Teste às {hora(t.inicio)}</b><Selo tom={k.tom}>{k.selo}</Selo><small>{tempo(t.duracao)}, última fase: {fase(t.ultimaFase).nome}</small><Button variant="outline" size="sm" onClick={() => abrir({ v: "testes", r: t.id, dia: "" })}>Ver resultado</Button></li>; })}</ul>}</section>
         <Pesou d={d} sel={e.uso} escolher={escolheUso} /></div>
-      <section className="pn-cartao pn-dir" id="pn-curva" aria-label="Medições do dia"><div className="pn-cab"><h2>Minuto a minuto</h2></div>
+      <BorderGlow as="section" className="pn-cartao pn-dir" id="pn-curva" aria-label="Medições do dia" sweep={d.data}><div className="pn-cab"><Titulo>Minuto a minuto</Titulo></div>
         {!cv ? (q.erro ? <p className="pn-vazio">Não deu para carregar as temperaturas deste dia. <Button variant="outline" onClick={q.denovo}>Tentar de novo</Button></p> : <Espera texto={`Carregando o dia ${ddmm(d.data)}…`} alto={20} />)
           : <Alternar grafico={Q.map((z, n) => <figure key={z.titulo} className="pn-quadro"><figcaption>{(Q.length > 1 || !!e.s) && <h3>{z.titulo}</h3>}{(z.series.length > 1 || Q.length === 1) && <Legenda series={z.series} />}</figcaption><Grafico dados={cv.out} series={z.series} y={eixoDe(z, cv.out)} unidade={z.unidade} x={X} eixo="relogio" limites={z.limites} altura={n ? 170 : 300} realces={realces} pico={n ? null : pico} sincronia="dia" aoMover={mover} rotulo={`${z.titulo} por minuto em ${ddmm(d.data)}`} /></figure>)}
             tabela={<><Tabela alta rotulo={`Tabela de leituras de ${ddmm(d.data)}`} colunas={["Hora", ...cols.map(s => `${s.nome}, ${s.un}`)]} numericas={cols.map((_, n) => n + 1)} linhas={med.filter((_, n) => n % cada === 0).map(l => [hhmm(Number(l.t)), ...cols.map(s => valor(l[s.chave] as number | null, s.un === "W" || s.un === "%" ? 0 : 1))])} />{cada > 1 && <p className="pn-nota">Mostra um minuto a cada {cada}.</p>}</>} />}
         <LinhaDetalhe d={d} testes={testes} x={X} medidos={cv?.med ?? []} cursor={cursor} uso={e.uso} escolher={escolheUso} /><LegendaLinha detalhe />
-        {cv && fora.length > 0 && <p className="pn-nota">Sem medição contínua durante {fora.length === 1 ? "o teste" : "os testes"} das {fora.map(t => hora(t.inicio)).join(" e ")}. As leituras estão em Ver resultado.</p>}<p className="pn-nota">A linha é a média de cada minuto, então a máxima do dia pode ficar acima dela. Onde não há linha, não houve medição.</p></section>
-    </div><Comparado d={d} dias={dias} S={S} /><Aberto itens={abertoDia(d, comparou, dias[0])} /></Corpo></>;
+        {cv && fora.length > 0 && <p className="pn-nota">Sem medição contínua durante {fora.length === 1 ? "o teste" : "os testes"} das {fora.map(t => hora(t.inicio)).join(" e ")}. As leituras estão em Ver resultado.</p>}<p className="pn-nota">A linha é a média de cada minuto, então a máxima do dia pode ficar acima dela. Onde não há linha, não houve medição.</p></BorderGlow>
+    </div><Comparado d={d} dias={dias} S={S} {...comparado} /><Aberto itens={abertoDia(d, comparou, dias[0])} /></Corpo></>;
 }

@@ -4,6 +4,7 @@
 
 import { useEffect, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode } from 'react';
 import { gsap } from 'gsap';
+import { calm } from '@/lib/calm';
 
 export type FadeContentEffect = 'fade' | 'focus' | 'develop' | 'dissolve' | 'mist' | 'pixel';
 export type FadeContentStaggerFrom = 'start' | 'end' | 'center' | 'edges' | 'random';
@@ -186,7 +187,7 @@ const FadeContent = ({
 
   useIsomorphicLayoutEffect(() => {
     const el = ref.current;
-    if (!el || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined;
+    if (!el || calm()) return undefined;
     let masks: ReturnType<typeof createNoiseMask>[] = [];
 
     const ctx = gsap.context(() => {
