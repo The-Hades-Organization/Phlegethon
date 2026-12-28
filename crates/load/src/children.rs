@@ -2,27 +2,50 @@
 use crate::watchdog::Watchdog;
 use anyhow::Context;
 use std::{
+    ffi::OsStr,
     io,
     os::{
         fd::{FromRawFd, OwnedFd},
         unix::process::CommandExt,
     },
+    path::Path,
     process::{Child, Command, Stdio},
 };
+
+/// Exit codes that say why a generator gave up.
+pub mod exit {
+    pub const RAM_MISMATCH: i32 = 10;
+    pub const SSD_MISMATCH: i32 = 11;
+    pub const SSD_ERROR: i32 = 12;
+    pub const SSD_FULL: i32 = 13;
+}
+
+/// In Portuguese, as the log has it. The panel tells a failure of the machine from one of the test by these words.
+fn reason(code: Option<i32>) -> &'static str {
+    match code {
+        Some(exit::RAM_MISMATCH) => "a RAM devolveu um dado diferente do gravado",
+        Some(exit::SSD_MISMATCH) => "o SSD devolveu um dado diferente do gravado",
+        Some(exit::SSD_ERROR) => "o SSD falhou ao ler ou gravar",
+        Some(exit::SSD_FULL) => "o espaço livre no disco ficou baixo",
+        _ => "um gerador de carga morreu",
+    }
+}
 
 /// How to call the generators. The runner adds what ties them to itself.
 pub trait Launcher {
     fn cpu(&self, threads: usize) -> Command;
     fn gpu(&self, duty: f32) -> Command;
+    fn ram(&self, bytes: u64) -> Command;
+    fn ssd(&self, dir: &Path, seconds: u32) -> Command;
 }
 
 pub struct OwnExecutable;
 
 impl OwnExecutable {
     /// `/proc/self/exe` is the running program even if an update replaced the file during the test.
-    fn command(subcommand: &str, value: String) -> Command {
+    fn command(subcommand: &str, value: impl AsRef<OsStr>) -> Command {
         let mut c = Command::new("/proc/self/exe");
-        c.arg0("phlegethon").args([subcommand, &value]);
+        c.arg0("phlegethon").arg(subcommand).arg(value);
         c
     }
 }
@@ -33,6 +56,14 @@ impl Launcher for OwnExecutable {
     }
     fn gpu(&self, duty: f32) -> Command {
         Self::command("burn-gpu", duty.to_string())
+    }
+    fn ram(&self, bytes: u64) -> Command {
+        Self::command("burn-ram", bytes.to_string())
+    }
+    fn ssd(&self, dir: &Path, seconds: u32) -> Command {
+        let mut c = Self::command("burn-ssd", dir);
+        c.arg(seconds.to_string());
+        c
     }
 }
 
@@ -59,8 +90,13 @@ impl<'a> Children<'a> {
         self.watchdog.watch(pidfd(pid).context("pidfd_open")?)
     }
 
-    pub fn any_dead(&mut self) -> bool {
-        self.list.iter_mut().any(|c| !matches!(c.try_wait(), Ok(None)))
+    /// Why a generator is gone, if one is.
+    pub fn dead(&mut self) -> Option<&'static str> {
+        self.list.iter_mut().find_map(|c| match c.try_wait() {
+            Ok(None) => None,
+            Ok(Some(status)) => Some(reason(status.code())),
+            Err(_) => Some(reason(None)),
+        })
     }
 
     /// Kills all of them before waiting for any.

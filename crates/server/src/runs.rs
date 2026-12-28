@@ -40,6 +40,9 @@ pub struct Sample {
     pub gpu_w: Option<f64>,
     pub gpu_uso: Option<f64>,
     pub apu_w: Option<f64>,
+    pub ram_mb: Option<f64>,
+    pub ssd_lido_kbs: Option<f64>,
+    pub ssd_gravado_kbs: Option<f64>,
     #[serde(skip)]
     ts: i64,
 }
@@ -85,6 +88,10 @@ pub struct PhaseSummary {
     pub pico_cpu: Option<f64>,
     pub pico_gpu: Option<f64>,
     pub pico_ssd: Option<f64>,
+    pub ssd_lido_kbs: Option<f64>,
+    pub ssd_gravado_kbs: Option<f64>,
+    /// How much RAM or disk the phase was given, as the log has it.
+    pub carga: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -109,7 +116,15 @@ pub struct Run {
     pub ultima_fase: String,
     pub clima: Option<weather::Reading>,
     pub fases: Vec<PhaseSummary>,
+    /// Phases this machine had no room for, with the reason.
+    pub puladas: Vec<Skipped>,
     pub picos: Peaks,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Skipped {
+    pub fase: String,
+    pub motivo: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -208,11 +223,19 @@ fn parse(text: &str, age: f64, source: &Source) -> Log {
                 gpu_w: number(5),
                 gpu_uso: number(6),
                 apu_w: number(8),
+                ram_mb: number(9),
+                ssd_lido_kbs: number(10),
+                ssd_gravado_kbs: number(11),
                 ts,
             });
         }
     }
     log
+}
+
+/// `(phase, text)` of the events `<word> <phase>: <text>`.
+fn notes<'a>(log: &'a Log, word: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+    log.eventos.iter().filter_map(move |e| e.texto.strip_prefix(word)?.trim_start().split_once(": "))
 }
 
 pub fn summary(source: &Source, id: &str, log: &Log) -> Option<Run> {
@@ -261,6 +284,9 @@ pub fn summary(source: &Source, id: &str, log: &Log) -> Option<Run> {
                 pico_cpu: peak(|s| s.cpu),
                 pico_gpu: peak(|s| s.gpu),
                 pico_ssd: peak(|s| s.ssd),
+                ssd_lido_kbs: average(|s| s.ssd_lido_kbs),
+                ssd_gravado_kbs: average(|s| s.ssd_gravado_kbs),
+                carga: notes(log, testlog::AMOUNT).find(|(phase, _)| phase == name).map(|(_, text)| text.into()),
             }
         })
         .collect();
@@ -276,6 +302,9 @@ pub fn summary(source: &Source, id: &str, log: &Log) -> Option<Run> {
         ultima_fase: last.fase.clone(),
         clima: source.weather.at(&[samples[samples.len() / 2].ts]).0.pop().flatten(),
         fases: phases,
+        puladas: notes(log, testlog::SKIPPED)
+            .map(|(phase, why)| Skipped { fase: phase.into(), motivo: why.into() })
+            .collect(),
         picos: Peaks { cpu: peak(|s| s.cpu), gpu: peak(|s| s.gpu), ssd: peak(|s| s.ssd), gpu_w: peak(|s| s.gpu_w) },
     })
 }
@@ -294,6 +323,8 @@ pub fn list(source: &Source) -> anyhow::Result<Vec<Run>> {
 }
 
 /// Difference per phase both runs have, raw and without the outdoor-air difference. Negative means cooler.
+///
+/// A phase starts with the heat of the one before it, so both runs must have come from the same phase.
 pub fn compare(a: &Run, b: &Run) -> Comparison {
     let air = a.clima.as_ref().zip(b.clima.as_ref()).map(|(a, b)| tenth(b.temp - a.temp));
     let phases = b
@@ -301,7 +332,7 @@ pub fn compare(a: &Run, b: &Run) -> Comparison {
         .iter()
         .filter_map(|after| {
             let before = a.fases.iter().find(|p| p.fase == after.fase)?;
-            if before.n.min(after.n) < 15 {
+            if before.n.min(after.n) < 15 || came_from(a, &after.fase) != came_from(b, &after.fase) {
                 return None;
             }
             let sensors =
@@ -314,6 +345,11 @@ pub fn compare(a: &Run, b: &Run) -> Comparison {
         })
         .collect();
     Comparison { de: a.id.clone(), para: b.id.clone(), ambiente: air, fases: phases }
+}
+
+fn came_from<'a>(run: &'a Run, phase: &str) -> Option<&'a str> {
+    let at = run.fases.iter().position(|p| p.fase == phase)?;
+    Some(&run.fases[at.checked_sub(1)?].fase)
 }
 
 #[cfg(test)]
@@ -363,6 +399,36 @@ mod tests {
         let c = compare(&run, &run);
         assert_eq!(c.fases[0].itens.iter().map(|i| i.sensor).collect::<Vec<_>>(), ["cpu"]);
         assert_eq!((c.ambiente, c.fases[0].itens[0].change.ajustado), (None, None));
+    }
+
+    #[test]
+    fn a_phase_that_came_after_another_one_is_not_compared() {
+        let f = fixture(true);
+        let of = |phases: &[(&str, usize, i32)]| {
+            summary(&f.app.real, "x", &parse(&log(phases, "# CONCLUIDO"), 99.0, &f.app.real)).unwrap()
+        };
+        let old = of(&[("picos", 20, 80), ("resfriamento", 20, 60)]);
+        let new = of(&[("picos", 20, 80), ("ram", 20, 65), ("ssd", 20, 60), ("resfriamento", 20, 50)]);
+        let names = |c: Comparison| c.fases.into_iter().map(|p| p.fase).collect::<Vec<_>>();
+        assert_eq!(names(compare(&old, &new)), ["picos"]);
+        assert_eq!(names(compare(&new, &new)), ["picos", "ram", "ssd", "resfriamento"]);
+    }
+
+    #[test]
+    fn the_amounts_the_rates_and_the_skipped_phases_are_read() {
+        let f = fixture(true);
+        let mut text = String::from(
+            "# 2026-12-28 10:00:00 PULANDO ram: só há 1,0 GB: pouco\n# 2026-12-28 10:00:00 INICIANDO ssd\n",
+        );
+        text += "# 2026-12-28 10:00:00 CARGA ssd: arquivo de 2,0 GB\n";
+        text += "2026-12-28 10:00:01,ssd,60,40,50,12.5,8,Not Active,30,3900,2000000,140000\n";
+        // An older log has fewer columns.
+        text += "2026-12-28 10:00:02,resfriamento,60,40,50,12.5,8,Not Active,30\n";
+        let run = summary(&f.app.real, "x", &parse(&text, 99.0, &f.app.real)).unwrap();
+        assert_eq!(run.puladas, [Skipped { fase: "ram".into(), motivo: "só há 1,0 GB: pouco".into() }]);
+        assert_eq!(run.fases[0].carga.as_deref(), Some("arquivo de 2,0 GB"));
+        assert_eq!((run.fases[0].ssd_lido_kbs, run.fases[0].ssd_gravado_kbs), (Some(2e6), Some(14e4)));
+        assert_eq!((run.fases[1].ssd_lido_kbs, run.fases[1].carga.as_deref()), (None, None));
     }
 
     #[test]

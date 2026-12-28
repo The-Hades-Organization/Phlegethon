@@ -33,6 +33,8 @@ struct Second {
     gpu_w: f64,
     cpu_use: f64,
     gpu_use: f64,
+    ram: f64,
+    disk: f64,
     /// Whether this second starts or ends a phase.
     first: bool,
     last: bool,
@@ -47,19 +49,22 @@ fn base_curve() -> Vec<Second> {
             let on = f64::from(u8::from(!phase.toggles || s % 10 < 5));
             let c = f64::from(u8::from(phase.cpu)) * on;
             let g = f64::from(phase.gpu) * on;
-            cpu += (9.0 * c - cpu) / 12.0;
+            let (ram, disk) = (f64::from(u8::from(phase.ram)), f64::from(u8::from(phase.ssd)));
+            cpu += (9.0 * c + 5.0 * ram + 2.0 * disk - cpu) / 12.0;
             gpu += (30.0 * g - gpu) / 45.0;
             shared += (0.6 * gpu - shared) / 30.0;
-            ssd += (12.0 * g + 2.5 * c - ssd) / 150.0;
+            ssd += (12.0 * g + 2.5 * c + 18.0 * disk - ssd) / 150.0;
             curve.push(Second {
                 phase: phase.name,
                 cpu_c: cpu + shared,
                 gpu_c: gpu,
                 ssd_c: ssd,
-                cpu_w: 14.0 + 20.0 * c + 4.0 * g,
+                cpu_w: 14.0 + 20.0 * c + 4.0 * g + 12.0 * ram + 5.0 * disk,
                 gpu_w: 12.0 + 109.0 * g,
-                cpu_use: 5.0 + 94.0 * c,
+                cpu_use: 5.0 + 94.0 * c + 33.0 * ram + 12.0 * disk,
                 gpu_use: 3.0 + 96.0 * g,
+                ram,
+                disk,
                 first: s == 0,
                 last: s + 1 == phase.seconds,
             });
@@ -104,11 +109,26 @@ impl LoadTest {
             let time = time::format(ts, week.tz);
             if s.first {
                 writeln!(csv, "# {time} INICIANDO {}", s.phase)?;
+                if s.ram > 0.0 {
+                    writeln!(csv, "# {time} {} {}: até 3,2 GB de RAM", testlog::AMOUNT, s.phase)?;
+                }
+                if s.disk > 0.0 {
+                    writeln!(csv, "# {time} {} {}: arquivo de 2,0 GB, até 16,0 GB gravados", testlog::AMOUNT, s.phase)?;
+                }
             }
             writeln!(
                 csv,
-                "{time},{},{},{},{},{:.1},{},Not Active,{}",
-                s.phase, line.cpu_c, line.ssd_c, line.gpu_c, line.gpu_w, line.gpu_use, line.cpu_w
+                "{time},{},{},{},{},{:.1},{},Not Active,{},{},{},{}",
+                s.phase,
+                line.cpu_c,
+                line.ssd_c,
+                line.gpu_c,
+                line.gpu_w,
+                line.gpu_use,
+                line.cpu_w,
+                3900.0 + 3277.0 * s.ram,
+                40.0 + 1_750_000.0 * s.disk,
+                300.0 + 126_000.0 * s.disk
             )?;
             if s.last {
                 writeln!(csv, "# {time} SOLTANDO {0}\n# {time} FIM {0}", s.phase)?;

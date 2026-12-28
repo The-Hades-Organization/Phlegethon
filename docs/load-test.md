@@ -1,13 +1,13 @@
 # Load test
 
-The test loads the CPU and the GPU in steps and records what happens. It is meant to show whether the machine cools itself and stays up under load, and to compare today with last month.
+The test loads the CPU, the GPU, the RAM and the SSD in steps and records what happens. It is meant to show whether the machine cools itself and stays up under load, and to compare today with last month.
 
 > [!WARNING]
 > The test puts real load on your hardware. If the machine has a bad power cable, a failing power supply or a cooler that is not seated, it can freeze or shut down. Close your games, save your work and stay near it. After sparks or a burning smell, unplug the machine and do not run the test.
 
 ## Phases
 
-About 20 minutes in all:
+About 24 minutes in all:
 
 | Phase | Time | Load |
 |---|---|---|
@@ -18,9 +18,26 @@ About 20 minutes in all:
 | `gpu-100%` | 3 min | GPU all the time |
 | `cpu+gpu` | 10 min | Both |
 | `picos` (peaks) | 2 min | Both, on and off every 5 s |
+| `ram` | 2 min | Part of the free RAM, filled and read back |
+| `ssd` | 2 min | A temporary file, written and read back |
 | `resfriamento` (cool-down) | 1 min | None |
 
 The CPU load is a floating-point loop on each thread. The GPU load is an OpenCL kernel that mixes arithmetic and memory reads over 256 MiB, in blocks of about 25 ms so that the screen keeps answering. Both are moderate on purpose: a dedicated stress tool can heat a machine more than this. What matters is that the load is the same every time.
+
+### RAM
+
+Four threads fill part of the free memory, read it back and write its complement, so that every bit is read as 0 and as 1. One wrong value aborts the test. The cause can be the memory, its settings or the processor, and a clean result does not replace a full memory test such as Memtest86+.
+
+The amount is what is available when the phase starts, minus 2 GiB for the system and minus 10% of the whole RAM. If other programs take that margin during the phase, the test gives memory back. With less than 512 MiB to use, the phase is skipped and the log says why.
+
+### SSD
+
+Two threads write a 2 GiB file and read it back, checking every block. Most of the load is reading, which does not wear the drive.
+
+- **Nothing is left behind.** The file never has a name. The system frees the space when the test ends for any reason, and after a power cut when the disk is mounted again.
+- **The disk never fills up.** The file does not grow. The phase is skipped if less than 10% of the disk, or 10 GiB, would stay free, and the test stops if other programs leave less than 5 GiB.
+- **Writes are limited** to 16 GiB for each test, spread over the phase.
+- **Only the measured drive.** The phase is skipped if the Phlegethon data is not on the SSD whose temperature is read, because the cut-off would not protect it.
 
 ## Cut-offs
 
@@ -28,6 +45,7 @@ The test reads the sensors every second and stops by itself if:
 
 - the CPU reaches 90 °C, the SSD reaches 80 °C or the GPU goes above 90 °C (the config can [lower these](data.md#configuration), never raise them);
 - the graphics card reports a power brake;
+- the RAM or the SSD gives back something different from what was written, or the SSD returns an error;
 - a sensor stops answering, or one of the load generators dies;
 - the reading or the log stops for 15 seconds. A separate thread kills the load in that case, even if the disk hangs.
 
@@ -53,4 +71,4 @@ Every line of the log is synced to disk before the next one, so the log tells ho
 - **Interrupted.** You stopped it.
 - **No end.** The log just stops: the machine froze or lost power. The log says when and at what temperature, not why.
 
-The panel compares the average of the last 20 readings of each phase. It shows the measured difference and also the difference without the change in outdoor temperature, if you set a location. When an improvement or a worsening appears only in the second one, the panel says "probable". Outdoor temperature is not the temperature of your room, so treat it as a hint.
+The panel compares the average of the last 20 readings of each phase, if both tests ran the same phase before it. The cool-down of tests from before the RAM and SSD phases is left out for that reason. It shows the measured difference and also the difference without the change in outdoor temperature, if you set a location. When an improvement or a worsening appears only in the second one, the panel says "probable". Outdoor temperature is not the temperature of your room, so treat it as a hint.

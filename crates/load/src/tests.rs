@@ -1,15 +1,16 @@
 //! Fake sensors, a fake clock and `sleep` as the generators: nothing here loads the machine.
 use crate::{
     End, Outcome,
-    children::{Launcher, tie_to},
+    children::{Launcher, exit, tie_to},
     clock::{Clock, System},
     is_running,
+    room::Room,
     runner::{self, Plan, Rig},
 };
 use phlegethon_core::{
     config::{Config, Limits},
     paths::DataDir,
-    testlog::{HEADER, PHASES, Phase, id_of},
+    testlog::{self, HEADER, PHASES, Phase, id_of},
 };
 use phlegethon_sensors::{Gpu, HW_POWER_BRAKE, Reading, Source};
 use std::{
@@ -76,6 +77,26 @@ impl Launcher for Fake {
     fn gpu(&self, duty: f32) -> Command {
         self.command(format!("gpu {duty}"))
     }
+    fn ram(&self, bytes: u64) -> Command {
+        self.command(format!("ram {bytes}"))
+    }
+    fn ssd(&self, dir: &Path, seconds: u32) -> Command {
+        self.command(format!("ssd {} {seconds}", dir.display()))
+    }
+}
+
+/// The answers a machine would give about its free RAM and disk.
+struct FakeRoom(Result<u64, &'static str>, Result<&'static str, &'static str>);
+
+const PLENTY: FakeRoom = FakeRoom(Ok(3 << 30), Ok("/data"));
+
+impl Room for FakeRoom {
+    fn ram(&self) -> Result<u64, String> {
+        self.0.map_err(Into::into)
+    }
+    fn ssd(&self) -> Result<PathBuf, String> {
+        self.1.map(Into::into).map_err(Into::into)
+    }
 }
 
 struct Script<F>(F, usize);
@@ -89,7 +110,15 @@ impl<F: FnMut(usize) -> Reading> Source for Script<F> {
 
 fn cool() -> Reading {
     let gpu = Gpu { temp_c: 47, use_pct: Some(8), power_w: Some(12.0), reasons: Some(4), ..Gpu::default() };
-    Reading { cpu_c: Some(52.9), ssd_c: Some(41.2), apu_w: Some(19.8), gpu: Some(gpu), ..Reading::default() }
+    Reading {
+        cpu_c: Some(52.9),
+        ssd_c: Some(41.2),
+        apu_w: Some(19.8),
+        gpu: Some(gpu),
+        ram_mb: Some(3900),
+        ssd_written_kbs: Some(120),
+        ..Reading::default()
+    }
 }
 
 fn with_gpu(change: impl Fn(&mut Gpu)) -> Reading {
@@ -99,7 +128,7 @@ fn with_gpu(change: impl Fn(&mut Gpu)) -> Reading {
 }
 
 fn loaded(seconds: u32) -> Plan {
-    Plan { phases: vec![Phase { name: "teste", seconds, cpu: true, gpu: 1.0, toggles: false }], threads: 3 }
+    Plan { phases: vec![Phase { name: "teste", seconds, cpu: true, gpu: 1.0, ..Phase::IDLE }], threads: 3 }
 }
 
 struct Bench {
@@ -109,13 +138,15 @@ struct Bench {
     after: &'static str,
     real_ms: u64,
     silence: Duration,
+    room: FakeRoom,
 }
 
 impl Bench {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data = DataDir::new(dir.path().join("dados"));
-        Self { dir, data, limits: Limits::default(), after: "exec sleep 1000", real_ms: 0, silence: MINUTE }
+        let limits = Limits::default();
+        Self { dir, data, limits, after: "exec sleep 1000", real_ms: 0, silence: MINUTE, room: PLENTY }
     }
     fn pid_file(&self) -> PathBuf {
         self.dir.path().join("pids")
@@ -130,6 +161,7 @@ impl Bench {
             source: &mut Script(script, 0),
             launcher: &launcher,
             clock: &FakeClock::new(self.real_ms),
+            room: &self.room,
             plan,
             max_silence: self.silence,
         };
@@ -183,6 +215,12 @@ fn the_full_test_writes_the_log_the_panel_reads() {
     let mut expected = Vec::new();
     for p in PHASES {
         expected.push(format!("INICIANDO {}", p.name));
+        if p.ram {
+            expected.push("CARGA ram: até 3,0 GB de RAM".into());
+        }
+        if p.ssd {
+            expected.push("CARGA ssd: arquivo de 2,0 GB, até 16,0 GB gravados".into());
+        }
         if p.toggles {
             // Every 5 s for 120 s, starting with the load on.
             expected.extend((0..24).map(|i| if i % 2 == 0 { "SOLTANDO carga" } else { "APLICANDO carga" }.into()));
@@ -193,11 +231,12 @@ fn the_full_test_writes_the_log_the_panel_reads() {
 
     let rows: Vec<&str> = text.lines().skip(1).filter(|l| !l.starts_with('#')).collect();
     assert_eq!(rows.len(), PHASES.iter().map(|p| p.seconds as usize).sum::<usize>());
-    assert_eq!(rows[0].get(19..), Some(",repouso,52,41,47,12.0,8,Not Active,19"));
+    assert_eq!(rows[0].get(19..), Some(",repouso,52,41,47,12.0,8,Not Active,19,3900,,120"));
 
     let mut expected = vec!["cpu 4", "gpu 0.5", "gpu 1"];
     // cpu+gpu, then picos: once at the start and 12 times back on.
     expected.extend(["cpu 4", "gpu 1"].repeat(14));
+    expected.extend(["ram 3221225472", "ssd /data 120"]);
     assert_eq!(launched, expected);
     assert!(pids(&b.pid_file()).iter().all(|p| !running(*p)));
 }
@@ -278,7 +317,7 @@ fn the_apu_power_is_optional() {
     let b = Bench::new();
     let out = b.run(loaded(2), |_| Reading { apu_w: None, ..cool() }).unwrap();
     assert_eq!(out.end, End::Done);
-    assert!(fs::read_to_string(out.log).unwrap().contains(",Not Active,\n"));
+    assert!(fs::read_to_string(out.log).unwrap().contains(",Not Active,,3900,,120\n"));
 }
 
 #[test]
@@ -296,17 +335,50 @@ fn a_generator_that_dies_or_never_starts_aborts() {
         fn gpu(&self, _: f32) -> Command {
             Command::new("/nonexistent/burner")
         }
+        fn ram(&self, _: u64) -> Command {
+            unreachable!()
+        }
+        fn ssd(&self, _: &Path, _: u32) -> Command {
+            unreachable!()
+        }
     }
     let b = Bench::new();
     let rig = Rig {
         source: &mut Script(|_| cool(), 0),
         launcher: &Missing,
         clock: &FakeClock::new(0),
+        room: &PLENTY,
         plan: loaded(5),
         max_silence: MINUTE,
     };
     let out = runner::run(&b.data, b.limits, rig).unwrap();
     assert!(matches!(out.end, End::Aborted(r) if r.starts_with("um gerador de carga não iniciou")));
+}
+
+#[test]
+fn a_phase_without_room_is_skipped_with_the_reason_and_the_test_goes_on() {
+    let b = Bench { room: FakeRoom(Err("só há 1,0 GB de RAM livres"), Err("disco cheio")), ..Bench::new() };
+    let (out, launched) = b.run_and_list(Plan::full(), |_| cool()).unwrap();
+    assert_eq!(out.end, End::Done);
+    let text = fs::read_to_string(out.log).unwrap();
+    assert!(text.contains(&format!(" {} ram: só há 1,0 GB de RAM livres\n", testlog::SKIPPED)), "{text}");
+    assert!(text.contains(" PULANDO ssd: disco cheio\n") && text.contains(",resfriamento,"));
+    assert!(!text.contains(",ram,") && !text.contains(",ssd,") && !text.contains("INICIANDO ram"));
+    assert!(launched.iter().all(|l| l.starts_with("cpu") || l.starts_with("gpu")));
+}
+
+#[test]
+fn data_read_back_wrong_or_a_full_disk_aborts_with_its_own_reason() {
+    for (after, reason) in [
+        ("exit 10", "a RAM devolveu um dado diferente do gravado"),
+        ("exit 11", "o SSD devolveu um dado diferente do gravado"),
+        ("exit 12", "o SSD falhou ao ler ou gravar"),
+        ("exit 13", "o espaço livre no disco ficou baixo"),
+    ] {
+        let b = Bench { after, real_ms: 2, ..Bench::new() };
+        assert_eq!(b.aborts(|_| cool()), reason);
+    }
+    assert_eq!([exit::RAM_MISMATCH, exit::SSD_MISMATCH, exit::SSD_ERROR, exit::SSD_FULL], [10, 11, 12, 13]);
 }
 
 #[test]
@@ -404,6 +476,7 @@ fn runner_process() {
         ),
         launcher: &Fake::new(dir.join("pids"), "exec sleep 1000"),
         clock: &System::default(),
+        room: &PLENTY,
         plan: loaded(60),
         max_silence: MINUTE,
     };

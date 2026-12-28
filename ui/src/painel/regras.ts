@@ -130,6 +130,7 @@ export function blocosDias(itens: ItemDia[]) {
 }
 
 /* ---------- testes ---------- */
+const mbs = (kbs: number) => `${num(kbs / 1000, 0)}${NB}MB/s`;
 /** Sensores que tiveram leitura; os outros ficam fora de maximas e conclusoes. */
 const lidos = <K extends Sensor>(o: Record<K, number | null>, S: K[]) => S.filter(s => o[s] != null);
 export const folga = (r: Rodada, s: Sensor) => (r.picos[s] == null ? Infinity : LIMITE[s] - r.picos[s]!);
@@ -145,7 +146,7 @@ export function concluir(r: Rodada): Conclusao {
   if (r.status === "rodando") return { tom: "andamento", selo: "Em andamento", titulo: `Teste em andamento: ${nome}.` };
   if (r.status === "sem-fim") return { tom: "parada", selo: "Não passou", titulo: `A máquina não passou. Ela travou ou perdeu energia na fase ${nome}, ${tempo(r.duracao)} depois do início.` };
   if (r.status === "interrompido") return { tom: "duvida", selo: "Sem conclusão", titulo: `Não dá para concluir. O teste foi interrompido na fase ${nome}, ${tempo(r.duracao)} depois do início.` };
-  return /chegou a|passou do limite|power brake/i.test(r.detalhe)
+  return /chegou a|passou do limite|power brake|devolveu|SSD falhou/i.test(r.detalhe)
     ? { tom: "falha", selo: "Não passou", titulo: `A máquina não passou. O teste parou sozinho na fase ${nome}: ${motivo(r)}.` }
     : { tom: "duvida", selo: "Sem conclusão", titulo: `Não dá para concluir. O teste falhou na fase ${nome}, e isso não diz nada sobre a máquina.` };
 }
@@ -175,7 +176,12 @@ export function frasesTeste(r: Rodada, base: Rodada | null, comp: Comparacao | n
   const lw = LIMITE_GPU_W, passouW = lw != null && Math.round(w ?? 0) > lw;
   if (w != null) out.push({ id: "gpu-w", tom: passouW ? "limite" : "ok", realce: { consumo: true }, texto: passouW ? `A GPU consumiu ${num(w, 0)}${NB}W e passou do limite de ${curto(lw!)}${NB}W.` : `A GPU consumiu no máximo ${num(w, 0)}${NB}W.${lw == null ? "" : ` O limite é ${curto(lw)}${NB}W.`}`, apoio: r.fases.some(f => f.fase.includes("gpu")) ? undefined : "Este teste não chegou às fases que exigem a GPU." });
 
+  const ram = r.fases.find(f => f.fase === "ram" && f.completa), ssd = r.fases.find(f => f.fase === "ssd" && f.completa);
+  if (ram) out.push({ id: "ram", tom: "ok", realce: { fase: "ram" }, texto: "A RAM devolveu tudo o que foi gravado nela.", apoio: `${ram.carga ? `Carga: ${ram.carga}. ` : ""}Não substitui um teste completo de memória, como o Memtest86+.` });
+  if (ssd) out.push({ id: "ssd", tom: "ok", realce: { fase: "ssd" }, texto: "O SSD devolveu tudo o que foi gravado nele.", apoio: [ssd.ssdLidoKbs != null && ssd.ssdGravadoKbs != null && `No fim da fase, lia ${mbs(ssd.ssdLidoKbs)} e gravava ${mbs(ssd.ssdGravadoKbs)}`, ssd.carga && `Carga: ${ssd.carga}`].filter(Boolean).map(x => `${x}.`).join(" ") || undefined });
+
   const aberto: Frase[] = [], ab = (id: string, texto: string, apoio: string, realce?: Realce) => aberto.push({ id, tom: "duvida", texto, apoio, realce });
+  for (const p of r.puladas) ab(`pulada-${p.fase}`, `Como a máquina se comporta na fase ${fase(p.fase).nome}.`, `A fase foi pulada: ${p.motivo}.`);
   const semTemp = SENSORES.filter(s => r.picos[s] == null);
   if (semTemp.length) ab("sem-leitura", `Quanto ${lista(semTemp.map(s => ARTIGO[s]))} ${semTemp.length > 1 ? "esquentaram" : "esquentou"}.`, "Não há leitura de temperatura neste teste.");
   if (w == null) ab("sem-watts", "Quanto a GPU consumiu.", "Não há leitura do consumo da GPU neste teste.");
@@ -190,7 +196,7 @@ export function frasesTeste(r: Rodada, base: Rodada | null, comp: Comparacao | n
   if (base) {
     for (const [a, b] of [[r, base], [base, r]] as const) { const v = a.fases.filter(f => !b.fases.some(x => x.fase === f.fase)).map(f => fase(f.fase).nome); if (v.length) ab(`sem-par-${a.id}`, `Se houve mudança em ${plural(v.length, "fase", "fases")} que o teste de ${quando(b)} não fez.`, `Sem comparação: ${lista(v)}.`); }
     const poucas = comp ? r.fases.filter(f => base.fases.some(x => x.fase === f.fase) && !comp.fases.some(x => x.fase === f.fase)).map(f => fase(f.fase).nome) : [];
-    if (poucas.length) ab("poucas", `Se houve mudança na fase ${lista(poucas)}.`, "Um dos testes tem poucas leituras.");
+    if (poucas.length) ab("poucas", `Se houve mudança na fase ${lista(poucas)}.`, "Um dos testes tem poucas leituras ou fez outra fase logo antes, que muda a temperatura inicial.");
     if (comp) ab("clima", "Quanto da diferença vem do calor do quarto.", comp.ambiente == null ? `${semAr("Falta o ar de fora de um dos testes.")} A tela mostra só a diferença medida.` : `O ar de fora estava ${comp.ambiente === 0 ? "igual ao do" : `${graus(Math.abs(comp.ambiente))} mais ${comp.ambiente > 0 ? "quente" : "frio"} que no`} teste de ${quando(base)}. ${origemAr()}`);
   }
   const sem = [r, base].filter((x): x is Rodada => !!x && x.fases.every(f => f.apuW == null));

@@ -31,7 +31,7 @@ It is for someone who changed a cooler, cleaned the case or had a freeze in the 
 - **Records all day.** A small user service takes a reading every 5 seconds, or every 2 under load. Under load each reading goes to disk at once, so the history reaches the moment of a freeze.
 - **Groups by day and by app.** Each app gets the minutes it was in focus, on Hyprland. Each Steam game that is open gets its own numbers, with the minutes in focus apart from the ones in the background.
 - **Compares what is comparable.** Idle with idle, and a game with itself. The measured difference and the one without the change in outdoor temperature appear side by side.
-- **Tests under load.** Eight phases in 20 minutes, with temperature cut-offs, a watchdog and a log that survives a power cut.
+- **Tests under load.** CPU, GPU, RAM and SSD, in ten phases and 24 minutes, with temperature cut-offs, a watchdog and a log that survives a power cut.
 - **Exports what is on screen.** Each tab saves its report as PDF, CSV or JSON, with the filters in use.
 - **Says what it does not know.** A log without an end is shown as a freeze or a loss of power, never with a cause. Simulated data always carries a label.
 
