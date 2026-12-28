@@ -584,7 +584,7 @@ impl Serialize for Table {
 
 fn table(db: &Connection, sql: &str, parameters: &[i64]) -> rusqlite::Result<Table> {
     let mut query = db.prepare(sql)?;
-    let columns: Vec<String> = query.column_names().into_iter().map(Into::into).collect();
+    let columns: Vec<String> = query.column_names().map(Into::into).collect();
     let mut table = Table { columns, rows: Vec::new() };
     let mut rows = query.query(rusqlite::params_from_iter(parameters))?;
     while let Some(row) = rows.next()? {
