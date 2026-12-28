@@ -151,19 +151,22 @@ impl Collector {
         }
         if self.upkeep.due(now) {
             self.upkeep.last = Some(now);
-            self.upkeep(ts);
+            self.upkeep(ts, reading);
         }
         Ok(())
     }
 
     /// The tasks do not depend on each other: a failure in one must not stop the others.
-    fn upkeep(&mut self, ts: i64) {
+    fn upkeep(&mut self, ts: i64, reading: &Reading) {
         let report = |task: &str, result: rusqlite::Result<()>| {
             if let Err(e) = result {
                 eprintln!("{task}: {e}");
             }
         };
         report("summary", self.store.summarize(ts, self.cap_mb));
+        if let Some(watts) = reading.gpu.and_then(|g| g.power_limit_w) {
+            report("GPU limit", self.store.gpu_limit(watts));
+        }
         report("game names", self.store.names(&steam::names(&self.host.steamapps)));
     }
 }

@@ -12,7 +12,10 @@ pub use launcher::{Launcher, Systemd};
 
 use anyhow::Context;
 use jiff::tz::TimeZone;
-use phlegethon_core::{config::Config, paths::DataDir};
+use phlegethon_core::{
+    config::{Config, Limits},
+    paths::DataDir,
+};
 use std::sync::{Arc, Mutex};
 use weather::Weather;
 
@@ -28,6 +31,7 @@ pub(crate) struct Source {
     pub data: DataDir,
     pub weather: Weather,
     pub tz: TimeZone,
+    pub simulated: bool,
     /// Closed days, already serialized. The simulated week can be regenerated at any time, so it has none.
     pub closed: Option<Mutex<days::Closed>>,
 }
@@ -37,6 +41,8 @@ pub struct App {
     pub(crate) real: Source,
     pub(crate) demo: Source,
     pub(crate) place: Option<runs::Place>,
+    /// Cut-offs of the load test on this machine.
+    pub(crate) limits: Limits,
     pub(crate) allow_test: bool,
     pub(crate) launcher: Box<dyn Launcher>,
     /// Two clicks must not start two tests while systemd is still answering the first.
@@ -54,7 +60,8 @@ impl App {
             Some(l) => TimeZone::get(&l.timezone).with_context(|| format!("unknown timezone {:?}", l.timezone))?,
             None => TimeZone::system(),
         };
-        let source = |data: DataDir, location, closed| Source {
+        let source = |data: DataDir, location, closed: Option<_>| Source {
+            simulated: closed.is_none(),
             weather: Weather::new(data.weather(), location, tz.clone()),
             data,
             tz: tz.clone(),
@@ -64,6 +71,7 @@ impl App {
             real: source(data.clone(), config.location.clone(), Some(Mutex::default())),
             demo: source(data.demo(), None, None),
             place: config.location.as_ref().map(runs::Place::from),
+            limits: config.limits.effective(),
             allow_test,
             launcher,
             starting: Mutex::new(()),

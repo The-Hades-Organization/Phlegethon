@@ -4,6 +4,8 @@ export type Clima = { temp: number; umidade: number | null; sensacao: number | n
 export type ResumoFase = { fase: string; n: number; esperado: number; completa: boolean; cpu: number | null; gpu: number | null; ssd: number | null; gpuW: number | null; apuW: number | null; picoCpu: number | null; picoGpu: number | null; picoSsd: number | null };
 export type Status = "rodando" | "concluido" | "abortado" | "interrompido" | "sem-fim";
 export type Rodada = { id: string; inicio: string; fim: string; duracao: number; status: Status; detalhe: string; validacao: boolean; ultimaFase: string; clima: Clima | null; fases: ResumoFase[]; picos: { cpu: number | null; gpu: number | null; ssd: number | null; gpuW: number | null } };
+/** Cortes do teste em °C e o limite de consumo da GPU em W; null = nenhuma placa informou. */
+export type Limites = { cpu: number; gpu: number; ssd: number; gpuW: number | null };
 export type Veredito = "melhora" | "melhora-provavel" | "estavel" | "piora-provavel" | "piora";
 export type Metrica = { media: number; p95: number; max: number };
 /** Leituras de um subconjunto de minutos (jogo em foco ou aberto em segundo plano). */

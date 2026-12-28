@@ -1,12 +1,15 @@
 // Vocabulario do painel: nomes, limites, numeros e datas em pt-BR. Nenhuma regra de veredito mora aqui.
-import { DEMO, type Rodada, type Veredito } from "@/lib/api";
+import { DEMO, type Limites, type Rodada, type Veredito } from "@/lib/api";
 
 export type Sensor = "cpu" | "gpu" | "ssd";
 export const SENSORES: Sensor[] = ["cpu", "gpu", "ssd"];
 export const NOME: Record<Sensor, string> = { cpu: "CPU", gpu: "GPU", ssd: "SSD" };
 export const ARTIGO: Record<Sensor, string> = { cpu: "a CPU", gpu: "a GPU", ssd: "o SSD" };
-export const LIMITE: Record<Sensor, number> = { cpu: 90, gpu: 90, ssd: 80 };
-export const LIMITE_GPU_W = 170;
+/** Limites desta maquina, vindos da API; nada que os use aparece antes de `definirLimites`. */
+export let LIMITE: Record<Sensor, number> = { cpu: 90, gpu: 90, ssd: 80 };
+/** null = sem placa que informe o limite de consumo: nenhum texto ou linha de limite para ela. */
+export let LIMITE_GPU_W: number | null = null;
+export const definirLimites = ({ gpuW, ...temperatura }: Limites) => { LIMITE = temperatura; LIMITE_GPU_W = gpuW; };
 /** Sensor cuja linha merece aparecer, dado o filtro. Memoria nao tem temperatura nem veredito. */
 export const sensoresDe = (s: string): Sensor[] => (SENSORES.includes(s as Sensor) ? [s as Sensor] : SENSORES);
 
@@ -76,7 +79,7 @@ export const nomeApp = (a: string) => {
 };
 export const nomeUso = (u: string) => (u === "ocioso" ? "Em repouso" : nomeApp(u));
 
-/** Motivo de parada escrito pelo teste.py, em palavras. */
+/** Motivo de parada que o teste escreveu no log, em palavras. */
 export function motivo(r: Rodada): string {
   const d = r.detalhe, t = /(\d+)C/.exec(d)?.[1];
   if (/^CPU chegou|ABORTADO: CPU/.test(d)) return `a CPU chegou a ${t}${NB}°C`;
@@ -84,6 +87,8 @@ export function motivo(r: Rodada): string {
   if (/ABORTADO: GPU passou/.test(d)) return `a GPU chegou a ${t}${NB}°C`;
   if (/power brake/i.test(d)) return "a GPU sinalizou um problema de energia";
   if (/nvidia-smi/.test(d)) return "a leitura da GPU falhou";
+  if (/sem leitura de/.test(d)) return "faltou a leitura de um sensor";
+  if (/leitura ou gravação parada/.test(d)) return "a medição travou e a carga foi solta";
   if (/gerador de carga/.test(d)) return "um dos programas que geram a carga fechou sozinho";
   if (/^INTERROMPIDO/.test(d)) return "ele foi interrompido";
   return "ocorreu um erro no próprio teste";

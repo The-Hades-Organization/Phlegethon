@@ -607,11 +607,29 @@ pub fn series(source: &Source, date: &str) -> anyhow::Result<Option<Table>> {
     Ok(Some(table(&db, "select * from v_minuto where ts>=? and ts<? order by ts", &[start, end])?))
 }
 
-/// The last raw samples, oldest first.
-pub fn latest(source: &Source) -> anyhow::Result<Option<Table>> {
+/// First second of a day that has measurements, so the panel can place `ts` on it without guessing the time zone.
+pub fn start(source: &Source, date: &str) -> Option<i64> {
+    time::day_bounds(date, &source.tz).map(|(start, _)| start)
+}
+
+/// Power limit of the GPU in the last boot, as the collector recorded it.
+pub fn gpu_limit(source: &Source) -> anyhow::Result<Option<f64>> {
     let Some(db) = open(source)? else { return Ok(None) };
+    // Databases from before the limit was recorded do not have the table.
+    let recorded: bool =
+        db.query_row("select exists(select 1 from sqlite_master where name='limite_gpu')", [], |r| r.get(0))?;
+    if !recorded {
+        return Ok(None);
+    }
+    let sql = "select w from limite_gpu where boot=(select max(n) from boot)";
+    Ok(db.query_row(sql, [], |r| r.get(0)).optional()?.flatten())
+}
+
+/// The last raw samples, oldest first. None yet is an empty list: to the panel, `null` is still loading.
+pub fn latest(source: &Source) -> anyhow::Result<Table> {
+    let Some(db) = open(source)? else { return Ok(Table { columns: Vec::new(), rows: Vec::new() }) };
     let sql = "select * from (select * from v_amostra order by ts desc limit 120) order by ts";
-    Ok(Some(table(&db, sql, &[])?))
+    Ok(table(&db, sql, &[])?)
 }
 
 /// The game seen open in the last 75 s, if any.

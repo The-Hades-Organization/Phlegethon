@@ -9,7 +9,7 @@ import { Comparar } from "./comparar";
 import { Abertura, Brilho } from "./comuns";
 import { DiasLista, UmDia } from "./dias";
 import { Ctx, Sentido, urlDe, useEstado, usePedido, useSentido, type Vista } from "./estado";
-import { definirLocal, ddmm, ddmmaaaa, fase } from "./texto";
+import { definirLimites, definirLocal, ddmm, ddmmaaaa, fase } from "./texto";
 import { Resultado, Rever, TestesLista } from "./testes";
 import "./painel.css";
 
@@ -25,7 +25,7 @@ export default function Painel() {
   useEffect(() => { if (atual) seguir(atual.id); }, [atual?.id]);
   const recarrega = lista.denovo; useEffect(() => { if (seguindo && !rodando) recarrega(); }, [seguindo, rodando]);
   const acabou = !rodando && seguindo ? rs.find(r => r.id === seguindo && r.status !== "rodando") ?? null : null, r = rs.find(x => x.id === e.r && x.status !== "rodando"), d = dias.find(x => x.data === e.dia);
-  if (lista.dados) definirLocal(lista.dados.local); // antes dos filhos, que escrevem sobre o ar de fora
+  if (lista.dados) { definirLocal(lista.dados.local); definirLimites(lista.dados.limites); } // antes dos filhos, que leem os dois
   const titulo = `${DEMO ? "(Simulado) " : ""}Phlegethon`; useEffect(() => { document.title = titulo; }, [titulo]);
   const fecha = useCallback(() => { setDialogo(false); semIniciar(); }, []), pronto = !!lista.dados && !!diq.dados, erro = lista.erro ?? diq.erro, base = { dias, rs, plano: ids }, acao = <BotaoIniciar t={t} abrir={() => setDialogo(true)} />;
   const troca = (v: string) => abrir({ v, dia: "", r: "", rever: "", ...(v !== "comparar" ? { com: "", para: "", tcom: "", tpara: "" } : {}) });
@@ -42,6 +42,6 @@ export default function Painel() {
         : !dias.length ? <Abertura titulo="Ainda não há nenhum dia medido." resumo={<><p>O primeiro dia aparece aqui depois de um minuto de medição. Se a máquina está ligada há mais tempo que isso, confira se o serviço phlegethon-coletor está rodando.</p><p><a href="?demo=1">Ver exemplo com dados simulados</a></p></>} />
         : e.v === "comparar" ? <Comparar {...base} /> : d ? <UmDia key={d.data} {...base} d={d} /> : <DiasLista {...base} />}
     </main>
-    <DialogoIniciar t={t} aberto={dialogo} fechar={fecha} comecou={() => { tq.denovo(); troca("agora"); }} />
+    <DialogoIniciar t={t} limites={lista.dados?.limites} aberto={dialogo} fechar={fecha} comecou={() => { tq.denovo(); troca("agora"); }} />
   </div></TooltipProvider></Sentido.Provider></Ctx.Provider>;
 }

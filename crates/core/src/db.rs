@@ -52,7 +52,8 @@ pub fn open_writer(file: &Path) -> rusqlite::Result<Connection> {
          create table if not exists evento(ts integer, tipo text, detalhe text, unique(ts,tipo,detalhe));
          create table if not exists uso(inicio integer, fim integer, app text, categoria text, primary key(inicio,app));
          create table if not exists aberto(inicio integer, fim integer, app text, primary key(inicio,app));
-         create table if not exists app(classe text primary key, nome text);",
+         create table if not exists app(classe text primary key, nome text);
+         create table if not exists limite_gpu(boot integer primary key, w real);",
         raw.join(","), minute.join(","), views(&raw), views(&minute)
     ))?;
     Ok(db)

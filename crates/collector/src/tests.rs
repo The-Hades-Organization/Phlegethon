@@ -69,6 +69,7 @@ fn a_sample_lands_in_the_right_columns_and_a_missing_sensor_stays_null() {
         mem_mb: Some(4),
         fan_pct: None,
         reasons: Some(0x80),
+        power_limit_w: None,
     };
     let r = Reading {
         cpu_c: Some(59.7),
@@ -96,6 +97,23 @@ fn a_sample_lands_in_the_right_columns_and_a_missing_sensor_stays_null() {
         assert_eq!(got, want.filter(|w| !w.is_nan()), "{}", db::COLUMNS[i]);
     }
     assert_eq!(row(T0 + 5), [None; 16]);
+}
+
+#[test]
+fn the_gpu_limit_belongs_to_the_boot_that_read_it() {
+    let fake = Fake::new();
+    let limited = |w| Reading { gpu: Some(Gpu { power_limit_w: w, ..Default::default() }), ..idle() };
+    let (mut c, start) = (fake.collector(), Instant::now());
+    c.tick(&idle(), T0, start).unwrap();
+    assert_eq!(fake.get::<i64>("select count(*) from limite_gpu"), 0);
+    for (s, w) in [(300, Some(150.0)), (600, Some(142.5)), (900, None)] {
+        c.tick(&limited(w), T0 + s, start + seconds(s as u64)).unwrap();
+    }
+    assert_eq!(fake.get::<f64>("select w from limite_gpu l join boot b on b.n=l.boot"), 142.5);
+    drop(c);
+    fake.put("proc/sys/kernel/random/boot_id", "boot-b\n");
+    fake.collector().tick(&idle(), T0 + 1200, start).unwrap();
+    assert_eq!(fake.get::<i64>("select count(*) from limite_gpu where boot=(select max(n) from boot)"), 0);
 }
 
 #[test]

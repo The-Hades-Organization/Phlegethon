@@ -172,7 +172,8 @@ export function frasesTeste(r: Rodada, base: Rodada | null, comp: Comparacao | n
   const t = L && tendencia(L);
   if (t && !t.subindo.length) out.push({ id: "estavel", tom: "ok", realce: { fase: t.fase }, texto: "As temperaturas quase não subiam mais no fim da fase mais longa.", apoio: `${fase(t.fase).nome}, ${tempo(t.duracao)}: nenhum sensor subiu 1 °C ou mais nos últimos 3 min.` });
   const w = r.picos.gpuW;
-  if (w != null) out.push({ id: "gpu-w", tom: w <= LIMITE_GPU_W ? "ok" : "limite", realce: { consumo: true }, texto: w <= LIMITE_GPU_W ? `A GPU consumiu no máximo ${num(w, 0)}${NB}W. O limite é ${LIMITE_GPU_W}${NB}W.` : `A GPU consumiu ${num(w, 0)}${NB}W e passou do limite de ${LIMITE_GPU_W}${NB}W.`, apoio: r.fases.some(f => f.fase.includes("gpu")) ? undefined : "Este teste não chegou às fases que exigem a GPU." });
+  const lw = LIMITE_GPU_W, passouW = lw != null && Math.round(w ?? 0) > lw;
+  if (w != null) out.push({ id: "gpu-w", tom: passouW ? "limite" : "ok", realce: { consumo: true }, texto: passouW ? `A GPU consumiu ${num(w, 0)}${NB}W e passou do limite de ${curto(lw!)}${NB}W.` : `A GPU consumiu no máximo ${num(w, 0)}${NB}W.${lw == null ? "" : ` O limite é ${curto(lw)}${NB}W.`}`, apoio: r.fases.some(f => f.fase.includes("gpu")) ? undefined : "Este teste não chegou às fases que exigem a GPU." });
 
   const aberto: Frase[] = [], ab = (id: string, texto: string, apoio: string, realce?: Realce) => aberto.push({ id, tom: "duvida", texto, apoio, realce });
   const semTemp = SENSORES.filter(s => r.picos[s] == null);
