@@ -51,6 +51,7 @@ fn generate_in(demo: &DataDir, tz: &TimeZone) -> anyhow::Result<()> {
         test.write(&mut week, &demo.logs())?;
     }
     week.recent_samples()?;
+    tx.execute("insert into limite_gpu select n, 170 from boot", [])?;
     tx.commit()?;
     Ok(())
 }

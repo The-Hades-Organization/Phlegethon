@@ -66,6 +66,7 @@ fn the_week_is_plausible_and_says_it_is_simulated() {
     let db = db::open_reader(&demo.database()).unwrap();
     let get = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
     assert_eq!(get("select count(*) from amostra"), 120);
+    assert_eq!(get("select count(*) from limite_gpu join boot on n=boot"), get("select count(*) from boot"));
     assert_eq!(get("select count(*) from boot where fim='abrupto'"), 2);
     assert_eq!(get("select count(*) from boot where id not like 'simulado-%'"), 0);
     assert_eq!(get("select count(*) from minuto where boot not in (select n from boot)"), 0);

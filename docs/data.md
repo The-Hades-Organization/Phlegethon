@@ -11,11 +11,14 @@ What Phlegethon records, where it keeps it and what leaves the machine.
 | SSD temperature, read and write rates | hwmon, `/proc/diskstats` | Same |
 | RAM and swap in use | `/proc/meminfo` | Same |
 | Boots, and whether each one ended cleanly | Boot id, and whether the collector was told to stop | Each boot |
+| Power limit of the graphics card | NVML | Once each time the collector starts |
 | Serious kernel errors (GPU, disk, filesystem, memory) | `journalctl -k` | When they appear |
 | Steam games that are open: app id, name, start and end | The process that Steam keeps while a game runs, and the Steam library | Every 30 s |
 | App in focus: window class, category, start and end | Hyprland's event socket | When the focus changes |
 
 Window titles, visited sites, keys and screen content are never recorded. Hyprland sends the title together with the window class, and the collector drops it before anything else sees it.
+
+A window in focus counts as use even if nobody is at the machine. Only a screensaver is left out. After a suspend or a freeze, the time without readings does not count.
 
 A boot that did not end cleanly means that the machine froze, lost power, or that the collector was killed. The data does not tell which.
 
@@ -33,6 +36,8 @@ Everything is under `~/.local/share/phlegethon`, or `PHLEGETHON_DATA` if you set
 ## How much it takes
 
 The cap is 1000 MB (`storage.cap_mb`), with no time limit. Above it, the oldest raw samples are deleted. The per-minute summaries stay, and the panel reads those. The estimate for 12 hours a day is 200 to 470 MB a year, depending on how much of it is under load.
+
+The collector itself uses about 0.15% of one CPU core and 33 MB of memory, measured on one machine with a game open. The NVIDIA driver takes some 20 MB of that as soon as a program asks it for a reading.
 
 ## What leaves the machine
 

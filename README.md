@@ -19,6 +19,13 @@ It is for someone who changed a cooler, cleaned the case or had a freeze in the 
 > [!NOTE]
 > There is no release yet: you [build it from source](#install). The panel and the messages are in Brazilian Portuguese only. Read the [limits](#limits) before you rely on it.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/panel-dark.png">
+    <img src="assets/panel-light.png" alt="The panel with a simulated week: the summary of the period, the peaks against the limits, and one row for each day with games, tests, unexpected stops and what got better or worse." width="100%">
+  </picture>
+</p>
+
 ## What it does
 
 - **Records all day.** A small user service takes a reading every 5 seconds, or every 2 under load. Under load each reading goes to disk at once, so the history reaches the moment of a freeze.

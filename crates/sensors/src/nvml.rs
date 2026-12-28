@@ -45,6 +45,7 @@ struct Session {
     temperature: GetU32Of,
     clock: Option<GetU32Of>,
     power: Option<GetU32>,
+    power_limit_w: Option<f64>,
     fan: Option<GetU32>,
     utilization: Option<GetUtilization>,
     memory: Option<GetMemory>,
@@ -59,6 +60,10 @@ unsafe impl Send for Session {}
 fn checked<T: Default>(call: impl FnOnce(*mut T) -> c_int) -> Option<T> {
     let mut value = T::default();
     (call(&mut value) == SUCCESS).then_some(value)
+}
+
+fn watts(milliwatts: c_uint) -> f64 {
+    f64::from(milliwatts) / 1000.0
 }
 
 impl Session {
@@ -79,12 +84,15 @@ impl Session {
                 shutdown();
                 return None;
             }
+            // Read once: it only changes when someone sets it by hand.
+            let limit: Option<GetU32> = library.get(b"nvmlDeviceGetEnforcedPowerLimit\0").ok().map(|f| *f);
             Some(Self {
                 device,
                 shutdown,
                 temperature,
                 clock: library.get(b"nvmlDeviceGetClockInfo\0").ok().map(|f| *f),
                 power: library.get(b"nvmlDeviceGetPowerUsage\0").ok().map(|f| *f),
+                power_limit_w: limit.and_then(|f| checked(|v| f(device, v))).map(watts),
                 fan: library.get(b"nvmlDeviceGetFanSpeed\0").ok().map(|f| *f),
                 utilization: library.get(b"nvmlDeviceGetUtilizationRates\0").ok().map(|f| *f),
                 memory: library.get(b"nvmlDeviceGetMemoryInfo\0").ok().map(|f| *f),
@@ -103,7 +111,8 @@ impl Session {
             Some(Gpu {
                 temp_c: checked(|v| (self.temperature)(d, TEMPERATURE_GPU, v))?.into(),
                 use_pct: self.utilization.and_then(|f| checked(|v| f(d, v))).map(|u: Utilization| u.gpu.into()),
-                power_w: self.power.and_then(|f| checked(|v| f(d, v))).map(|mw: c_uint| f64::from(mw) / 1000.0),
+                power_w: self.power.and_then(|f| checked(|v| f(d, v))).map(watts),
+                power_limit_w: self.power_limit_w,
                 clock_mhz: self.clock.and_then(|f| checked(|v| f(d, CLOCK_GRAPHICS, v))).map(i64::from),
                 mem_mb: self
                     .memory

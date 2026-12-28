@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import { HardDrive, LoaderCircle, MemoryStick, Play, Square, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { DEMO, type Detalhe, type Dia, type Rodada } from "@/lib/api";
+import { DEMO, type Detalhe, type Dia, type Limites, type Rodada } from "@/lib/api";
 import { Abertura, Maximas, Pagina } from "./comuns";
-import { linhaDe, quadros } from "./dias";
+import { eixoDe, linhaDe, quadros } from "./dias";
 import { useNav, usePedido } from "./estado";
 import { Barra } from "./filtro";
-import { Alternar, dominio, Espera, Grafico, ICONE_SENSOR, Legenda, type Linha, Tabela, valor } from "./pecas";
+import { Alternar, Espera, Grafico, ICONE_SENSOR, Legenda, type Linha, Tabela, valor } from "./pecas";
 import { concluir } from "./regras";
 import { dataHora, ddmm, fase, graus, hora, LIMITE, lista, minutoDe, NB, NOME, nomeApp, num, quando, SENSORES, sensoresDe } from "./texto";
 import { Andamento, picosAgora } from "./testes";
@@ -22,13 +22,13 @@ export function porqueNao(t: EstadoTeste | undefined): string | null {
   if (DEMO) return "Com dados simulados não dá para iniciar um teste."; if (!t) return "Ainda não dá para iniciar o teste por aqui."; if (t.rodando) return "Já há um teste em andamento."; return t.permitido ? null : t.motivo ?? "Ainda não dá para iniciar o teste por aqui.";
 }
 export function BotaoIniciar({ t, abrir }: { t: EstadoTeste | undefined; abrir: () => void }) { const p = porqueNao(t); return <span className="pn-iniciar">{p && <span id="pn-ini">{p}</span>}<Button disabled={!!p} aria-describedby={p ? "pn-ini" : undefined} onClick={abrir}><Play aria-hidden />Iniciar teste</Button></span>; }
-export function DialogoIniciar({ t, aberto, fechar, comecou }: { t: EstadoTeste | undefined; aberto: boolean; fechar: () => void; comecou: () => void }) {
+export function DialogoIniciar({ t, limites: l, aberto, fechar, comecou }: { t: EstadoTeste | undefined; limites: Limites | undefined; aberto: boolean; fechar: () => void; comecou: () => void }) {
   const [ciente, set] = useState(false), [erro, setErro] = useState<string | null>(null), [indo, ir] = useState(false), p = porqueNao(t), jogo = t?.jogoAberto ? nomeApp(t.jogoAberto) : null;
   useEffect(() => { if (aberto) { set(false); setErro(null); } }, [aberto]);
   useEffect(() => { set(false); }, [jogo]);
   const vai = async () => { ir(true); const e = await manda("iniciar"); ir(false); if (e) setErro(e); else { fechar(); comecou(); } };
   return <Dialog open={aberto} onOpenChange={o => { if (!o) fechar(); }}><DialogContent className="pn pn-dialogo" showCloseButton={false}><DialogTitle>Iniciar o teste de carga?</DialogTitle><DialogDescription>Dura cerca de 20 minutos e força a CPU e a GPU ao máximo. A máquina fica lenta e pode travar.</DialogDescription>
-    <ul><li>Salve seu trabalho e feche os jogos.</li><li>Fique perto do PC até o fim.</li><li><b>Desligue pela tomada</b> se houver cheiro de queimado, estalo ou plugue quente.</li><li>O teste para sozinho se a CPU ou o SSD chegarem ao limite ({LIMITE.cpu} e {LIMITE.ssd} °C) ou se a GPU passar de {LIMITE.gpu} °C.</li></ul>
+    <ul><li>Salve seu trabalho e feche os jogos.</li><li>Fique perto do PC até o fim.</li><li><b>Desligue pela tomada</b> se houver cheiro de queimado, estalo ou plugue quente.</li><li>O teste para sozinho se a CPU ou o SSD chegarem ao limite{l && ` (${l.cpu} e ${l.ssd} °C)`} ou se a GPU passar {l ? `de ${l.gpu} °C` : "do dela"}.</li></ul>
     {jogo && !p && <label className="pn-alerta"><TriangleAlert aria-hidden /><span><b>{jogo} está aberto.</b> O jogo muda o resultado e aumenta a carga.<span className="ch"><input type="checkbox" checked={ciente} onChange={e => set(e.target.checked)} />Iniciar mesmo com o jogo aberto</span></span></label>}
     {p && <p className="pn-alerta"><TriangleAlert aria-hidden /><span>{p}</span></p>}{erro && <p className="pn-alerta" role="alert"><TriangleAlert aria-hidden /><span>O teste não começou. {erro}</span></p>}
     <div className="pn-dialogo-pe"><Button variant="outline" onClick={fechar}>{p ? "Fechar" : "Agora não"}</Button><Button disabled={!!p || indo || (!!jogo && !ciente)} onClick={vai}>{indo ? <LoaderCircle aria-hidden /> : <Play aria-hidden />}{indo ? "Iniciando…" : "Iniciar teste"}</Button></div></DialogContent></Dialog>;
@@ -62,8 +62,8 @@ function Maquina({ dias, t, acabou, iniciar }: Base) {
       lado={a && <Maximas vivo rola titulo={velho || DEMO ? "Última leitura" : "Leitura agora"} S={S} picos={{ cpu: { v: a.cpu_c }, gpu: { v: a.gpu_c }, ssd: { v: a.ssd_c } }} w={{ v: a.gpu_w }} />} />
     {a && <Pagina><section className="pn-blocos" aria-label="Componentes">
       {mostra("cpu") && bloco(ICONE_SENSOR.cpu, "CPU", "var(--cpu)", [["Temperatura", v("cpu_c", "°C", 1)], ["Uso", v("cpu_uso", "%")], ["Consumo", v("apu_w", "W")]])}{mostra("gpu") && bloco(ICONE_SENSOR.gpu, "GPU", "var(--gpu)", [["Temperatura", v("gpu_c", "°C", 1)], ["Uso", v("gpu_uso", "%")], ["Consumo", v("gpu_w", "W")]])}
-      {mostra("ssd") && bloco(HardDrive, "SSD", "var(--ssd)", [["Temperatura", v("ssd_c", "°C", 1)], ["Leitura", v("ssd_lido_kbs", "MB/s", 1, 1024)], ["Escrita", v("ssd_escrito_kbs", "MB/s", 1, 1024)]])}{mostra("ram") && bloco(MemoryStick, "Memória", undefined, [["Em uso", v("ram_mb", "GB", 1, 1024)], ["Swap (comprimida na RAM)", v("swap_mb", "GB", 1, 1024)]])}</section>
+      {mostra("ssd") && bloco(HardDrive, "SSD", "var(--ssd)", [["Temperatura", v("ssd_c", "°C", 1)], ["Leitura", v("ssd_lido_kbs", "MB/s", 1, 1024)], ["Escrita", v("ssd_escrito_kbs", "MB/s", 1, 1024)]])}{mostra("ram") && bloco(MemoryStick, "Memória", undefined, [["Em uso", v("ram_mb", "GB", 1, 1024)], ["Swap", v("swap_mb", "GB", 1, 1024)]])}</section>
       <section className="pn-secao"><div className="pn-cab"><h2>{A.length > 1 ? `Últimos ${Math.max(1, Math.round((a.ts - A[0].ts) / 60))} minutos` : "Última leitura"}</h2></div>
-        {A.length > 1 && <Alternar grafico={Q.map((z, n) => <figure key={z.titulo} className="pn-quadro"><figcaption><h3>{z.titulo}</h3>{z.series.length > 1 && <Legenda series={z.series} />}</figcaption><Grafico dados={D} series={z.series} y={z.y ?? dominio(D.flatMap(l => z.series.map(s => l[s.chave] as number)), true)} unidade={z.unidade} x={[Number(D[0].t), Number(D.at(-1)!.t)]} eixo="relogio" limites={z.limites} altura={n ? 170 : 300} sincronia="agora" rotulo={`${z.titulo}, últimas leituras`} /></figure>)}
+        {A.length > 1 && <Alternar grafico={Q.map((z, n) => <figure key={z.titulo} className="pn-quadro"><figcaption><h3>{z.titulo}</h3>{z.series.length > 1 && <Legenda series={z.series} />}</figcaption><Grafico dados={D} series={z.series} y={eixoDe(z, D)} unidade={z.unidade} x={[Number(D[0].t), Number(D.at(-1)!.t)]} eixo="relogio" limites={z.limites} altura={n ? 170 : 300} sincronia="agora" rotulo={`${z.titulo}, últimas leituras`} /></figure>)}
           tabela={<Tabela alta rotulo="Últimas leituras" colunas={["Hora", ...cols.map(s => `${s.nome}, ${s.un}`)]} numericas={cols.map((_, n) => n + 1)} linhas={[...A].reverse().map((m, i) => [dataHora(m.ts).slice(11, 19), ...cols.map(s => valor(D[D.length - 1 - i][s.chave] as number | null, s.un === "W" || s.un === "%" ? 0 : 1))])} />} />}</section></Pagina>}</>;
 }

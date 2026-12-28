@@ -14,7 +14,7 @@ sensors ──> test ─────> logs/*.csv ────────┘
 |---|---|
 | `crates/core` | What the others have to agree on: file locations, config, database schema, test phases and log format, local time |
 | `crates/sensors` | hwmon, `/proc` and NVML, read-only and without root. Behind the `Source` trait, so tests use a fake machine |
-| `crates/collector` | The continuous collector, the per-minute summaries, the size cap and the simulated week |
+| `crates/collector` | The continuous collector, the record of the app in focus (Hyprland), the open Steam games, the per-minute summaries, the size cap and the simulated week |
 | `crates/load` | The load test, its cut-offs and the CPU and GPU generators |
 | `crates/server` | The local API, the comparisons and the embedded panel |
 | `crates/cli` | The `phlegethon` binary, the per-user install and the menu entry |

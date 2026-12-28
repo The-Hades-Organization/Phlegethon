@@ -132,6 +132,7 @@ fn sensors() {
     show("GPU", int(r.gpu.map(|g| g.temp_c)), "°C");
     show("Uso da GPU", int(r.gpu.and_then(|g| g.use_pct)), "%");
     show("Placa", r.gpu.and_then(|g| g.power_w), "W");
+    show("Limite", r.gpu.and_then(|g| g.power_limit_w), "W");
     show("SSD", r.ssd_c, "°C");
     show("RAM", int(r.ram_mb), "MB");
 }

@@ -8,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::any,
 };
-use phlegethon_core::time;
+use phlegethon_core::{config::Limits, time};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -206,8 +206,10 @@ fn stop_test(app: &App) -> Answer {
 fn run_list(app: &App, source: &Source, _: &Parameters) -> Answer {
     // Without a place there is no "outside" to talk about.
     let now = app.place.as_ref().and_then(|_| source.weather.at(&[time::now()]).0.pop().flatten());
+    let limits = if source.simulated { Limits::default() } else { app.limits };
     json(&serde_json::json!({
         "local": app.place,
+        "limites": { "cpu": limits.cpu_c, "gpu": limits.gpu_c, "ssd": limits.ssd_c, "gpuW": days::gpu_limit(source)? },
         "fases": runs::phases(),
         "climaAgora": now,
         "rodadas": runs::list(source)?,
@@ -255,12 +257,14 @@ fn no_day() -> Answer {
 fn day_detail(_: &App, source: &Source, parameters: &Parameters) -> Answer {
     #[derive(Serialize)]
     struct Detail {
+        /// Midnight, as a timestamp.
+        inicio: Option<i64>,
         dia: days::Day,
         minutos: days::Table,
     }
     let date = parameters.get("data");
     match (days::day(source, date)?, days::series(source, date)?) {
-        (Some(dia), Some(minutos)) => json(&Detail { dia, minutos }),
+        (Some(dia), Some(minutos)) => json(&Detail { inicio: days::start(source, date), dia, minutos }),
         _ => no_day(),
     }
 }

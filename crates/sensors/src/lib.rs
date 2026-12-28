@@ -27,6 +27,8 @@ pub struct Gpu {
     pub temp_c: i64,
     pub use_pct: Option<i64>,
     pub power_w: Option<f64>,
+    /// The limit in force when this NVML session was opened.
+    pub power_limit_w: Option<f64>,
     pub clock_mhz: Option<i64>,
     pub mem_mb: Option<i64>,
     pub fan_pct: Option<i64>,

@@ -10,7 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { DEMO, type Veredito } from "@/lib/api";
 import { useMidia } from "./estado";
 import type { Tom } from "./regras";
-import { casasDe, EXPLICA, fase, hhmm, LIMITE, LIMITE_GPU_W, NB, NOME, num, ROTULO, type Sensor, SENSORES, tempo } from "./texto";
+import { casasDe, curto, EXPLICA, fase, hhmm, LIMITE, LIMITE_GPU_W, lista, NB, NOME, num, ROTULO, type Sensor, SENSORES, tempo } from "./texto";
 
 /* ---------- icones: um conceito, um icone ---------- */
 export const ICONE_SENSOR: Record<Sensor | "ram", LucideIcon> = { cpu: Cpu, gpu: Gpu, ssd: HardDrive, ram: MemoryStick };
@@ -55,8 +55,11 @@ export function Alternar({ grafico, tabela }: { grafico: ReactNode; tabela: Reac
 export type Serie = { chave: string; nome: string; cor: string; tracejada?: boolean };
 export type Linha = Record<string, number | string | boolean | null | undefined>;
 export const TERMICAS = (S: Sensor[] = SENSORES): Serie[] => S.map(s => ({ chave: s, nome: NOME[s], cor: `var(--${s})` }));
-export const limitesDe = (S: Sensor[]) => [...(S.includes("cpu") || S.includes("gpu") ? [{ y: 90, nome: S.length === 1 ? `Limite da ${NOME[S[0]]}` : "Limite da CPU e da GPU" }] : []), ...(S.includes("ssd") ? [{ y: 80, nome: "Limite do SSD" }] : [])];
-export const LIMITE_W = [{ y: LIMITE_GPU_W, nome: "Limite de consumo da GPU" }];
+/** Linhas de limite das temperaturas; sensores com o mesmo valor dividem uma linha. */
+export const limitesDe = (S: Sensor[]) => [...new Set(S.map(s => LIMITE[s]))].map(y => ({ y, nome: `Limite ${lista(S.filter(s => LIMITE[s] === y).map(s => (s === "ssd" ? "do SSD" : `da ${NOME[s]}`)))}` }));
+export const limiteW = () => (LIMITE_GPU_W == null ? [] : [{ y: LIMITE_GPU_W, nome: "Limite de consumo da GPU" }]);
+/** Eixo do consumo da GPU: cabe a leitura mais alta e o limite da placa. */
+export const eixoW = (v: (number | null | undefined)[]): [number, number] => [0, Math.max(200, Math.ceil(Math.max(LIMITE_GPU_W ?? 0, ...v.map(x => x ?? 0)) / 100) * 100)];
 const PY = [0.2, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 5000, 10000, 50000];
 /** Faixa do eixo Y que cobre os valores, em passos redondos. */
 export function dominio(v: (number | null | undefined)[], zero = false): [number, number] {
@@ -94,7 +97,8 @@ export function Grafico({ dados, series, y, unidade, x, eixo, rotulo, limites = 
       <CartesianGrid vertical={false} syncWithTicks stroke="var(--grade)" />
       <XAxis dataKey="t" type="number" domain={x} ticks={tx} tickFormatter={FORMATO[eixo]} tick={{ fill: "var(--muted-foreground)" }} tickLine={false} axisLine={{ stroke: "var(--eixo)" }} tickMargin={6} interval="preserveStartEnd" minTickGap={10} allowDataOverflow />
       <YAxis domain={y} ticks={ty} width={64} tick={{ fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} tickFormatter={v => `${num(v, casasDe(ty))}${unidade === "%" ? "" : NB}${unidade}`} allowDataOverflow />
-      {lim.map(l => <ReferenceLine key={l.nome} y={l.y} stroke="var(--muted-foreground)" strokeWidth={1.5} strokeDasharray="6 4" label={{ value: `${l.nome}: ${l.y}${NB}${unidade}`, position: "insideTopLeft", fill: "var(--foreground)", fontSize: 13, dy: -22 }} />)}
+      {/* o nome fica acima da linha, ou abaixo quando outra linha passa logo acima */}
+      {lim.map(l => <ReferenceLine key={l.nome} y={l.y} stroke="var(--muted-foreground)" strokeWidth={1.5} strokeDasharray="6 4" label={{ value: `${l.nome}: ${curto(l.y)}${NB}${unidade}`, position: "insideTopLeft", fill: "var(--foreground)", fontSize: 13, dy: lim.some(o => o.y > l.y && o.y - l.y < (alt * 24) / altura) ? 0 : -22 }} />)}
       {marcas.map(m => <ReferenceLine key={m.nome} x={m.t} stroke="var(--foreground)" strokeWidth={1.5} label={{ value: m.nome, position: "top", fill: "var(--foreground)", fontSize: 13 }} />)}
       <ChartTooltip isAnimationActive={false} cursor={{ stroke: "var(--muted-foreground)", strokeWidth: 1 }} content={({ active, payload, label }) => { const d = payload?.[0]?.payload as Linha | undefined; return active && d ? <div className="pn-dica">
         <p>{eixo === "teste" ? tempo(Number(label)) : FORMATO[eixo](Number(label))}{d.fase ? ` · ${fase(String(d.fase)).nome}` : ""}{d.nota ? ` · ${d.nota}` : ""}</p>
@@ -102,6 +106,6 @@ export function Grafico({ dados, series, y, unidade, x, eixo, rotulo, limites = 
       </div> : null; }} />
       {series.map(s => <Line key={s.chave} dataKey={s.chave} type="linear" stroke={s.cor} strokeWidth={2} strokeDasharray={s.tracejada ? "5 4" : undefined} strokeLinecap="round" strokeLinejoin="round" isAnimationActive={false} connectNulls={false} activeDot={{ r: 4.5, stroke: "var(--card)", strokeWidth: 2 }}
         dot={esq ? (p: any) => { const i = p.index, so = dados[i - 1]?.[s.chave] == null && dados[i + 1]?.[s.chave] == null; return p.cy == null || p.value == null || (muitos && !so) ? <g key={p.key} /> : <circle key={p.key} cx={p.cx} cy={p.cy} r={4} fill={p.payload.vazado ? "var(--card)" : s.cor} stroke={p.payload.vazado ? s.cor : "var(--card)"} strokeWidth={p.payload.vazado ? 2 : 1.5} />; } : false} />)}
-      {pico && pico.v <= y[1] && <ReferenceDot x={pico.t} y={pico.v} r={5} fill={pico.cor} stroke="var(--foreground)" strokeWidth={2} label={{ value: estreito ? pico.nome.split(" às")[0] : pico.nome, position: pico.t > (x[0] + x[1]) / 2 ? "left" : "right", fill: "var(--foreground)", fontSize: 13, fontWeight: 600 }} />}
+      {pico && pico.v <= y[1] && <ReferenceDot x={pico.t} y={pico.v} r={5} fill={pico.cor} stroke="var(--foreground)" strokeWidth={2} label={{ value: estreito ? pico.nome.split(" às")[0] : pico.nome, position: pico.t > (x[0] + x[1]) / 2 ? "left" : "right", fill: "var(--foreground)", fontSize: 13, fontWeight: 600, stroke: "var(--card)", strokeWidth: 4, paintOrder: "stroke" }} />}
     </LineChart></ChartContainer></div>;
 }

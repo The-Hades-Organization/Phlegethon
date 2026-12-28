@@ -154,6 +154,17 @@ impl Store {
         Ok(())
     }
 
+    /// Power limit of the GPU in this boot. Without a card that reports one, the boot has no row.
+    pub fn gpu_limit(&mut self, watts: f64) -> rusqlite::Result<()> {
+        self.db
+            .execute(
+                "insert into limite_gpu values(?,?) on conflict(boot) do update set w=excluded.w
+                 where w is not excluded.w",
+                (self.boot, watts),
+            )
+            .map(|_| ())
+    }
+
     pub fn names(&mut self, names: &[(String, String)]) -> rusqlite::Result<()> {
         let tx = self.db.transaction()?;
         for name in names {

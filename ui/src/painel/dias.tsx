@@ -11,7 +11,7 @@ import { ambienteDe, Confronto, linhas, Resumido } from "./confronto";
 import { Sentido, urlDe, useNav, usePedido, usePedidos } from "./estado";
 import { type Contra, Barra } from "./filtro";
 import { Horas, LegendaLinha, LinhaCurta, LinhaDetalhe } from "./linha";
-import { Alternar, dominio, Espera, Falta, Grafico, Legenda, LIMITE_W, limitesDe, type Linha, Maxima, NomeUso, Selo, type Serie, Simulado, Tabela, TERMICAS, valor } from "./pecas";
+import { Alternar, dominio, eixoW, Espera, Falta, Grafico, Legenda, limitesDe, limiteW, type Linha, Maxima, NomeUso, Selo, type Serie, Simulado, Tabela, TERMICAS, valor } from "./pecas";
 import { abertoDia, anteriorCom, concluir, concluirDia, ehJogo, fraseItens, frasesDia, janela, maximaDe, onde, porPeso, resumirDia, resumirPeriodo, tempoUso, temUso, testesDo, valores, verbo } from "./regras";
 import { ddmm, ddmmaaaa, diaCurto, duracao, fase, hhmm, hoje, hora, LIMITE, minutoDe, NB, nomeApp, NOME, nomeUso, num, plural, type Sensor, SENSORES, sensoresDe, tempo } from "./texto";
 import "./dias.css";
@@ -84,19 +84,20 @@ export function DiasLista({ dias, rs, plano }: Base) {
 type Minuto = { ts: number } & Record<string, number | null>;
 const CHAVE: Record<string, string> = { cpu: "cpu_c", gpu: "gpu_c", ssd: "ssd_c", cpuUso: "cpu_uso", gpuUso: "gpu_uso", w: "gpu_w", apu: "apu_w", lido: "ssd_lido_kbs", escrito: "ssd_escrito_kbs", ram: "ram_mb", swap: "swap_mb" };
 const DIVIDE: Record<string, number> = { lido: 1024, escrito: 1024, ram: 1024, swap: 1024 };
-type Quadro = { titulo: string; unidade: string; series: Serie[]; y?: [number, number]; limites?: { y: number; nome: string }[] };
-const consumoGpu: Quadro = { titulo: "Consumo da GPU", unidade: "W", series: [{ chave: "w", nome: "Consumo da GPU", cor: "var(--gpu)" }], y: [0, 200], limites: LIMITE_W };
+type Quadro = { titulo: string; unidade: string; series: Serie[]; y?: [number, number]; eixo?: (v: number[]) => [number, number]; limites?: { y: number; nome: string }[] };
+const consumoGpu = (): Quadro => ({ titulo: "Consumo da GPU", unidade: "W", series: [{ chave: "w", nome: "Consumo da GPU", cor: "var(--gpu)" }], eixo: eixoW, limites: limiteW() });
 export function quadros(s: string): Quadro[] {
   const S = sensoresDe(s), t: Quadro = { titulo: s && s !== "ram" ? `Temperatura ${s === "ssd" ? "do SSD" : `da ${NOME[s as Sensor]}`}` : "Temperatura", unidade: "°C", series: TERMICAS(S), y: [20, 100], limites: limitesDe(S) };
   const uso = (k: "cpu" | "gpu"): Quadro => ({ titulo: `Uso da ${NOME[k]}`, unidade: "%", series: [{ chave: k + "Uso", nome: `Uso da ${NOME[k]}`, cor: `var(--${k})` }], y: [0, 100] });
-  if (s === "ram") return [{ titulo: "Memória em uso", unidade: "GB", series: [{ chave: "ram", nome: "Memória", cor: "var(--foreground)" }, { chave: "swap", nome: "Memória no disco (swap)", cor: "var(--base)", tracejada: true }] }];
-  return s === "cpu" ? [t, uso("cpu"), { titulo: "Consumo da CPU", unidade: "W", series: [{ chave: "apu", nome: "Consumo da CPU", cor: "var(--cpu)" }] }] : s === "gpu" ? [t, uso("gpu"), consumoGpu]
+  if (s === "ram") return [{ titulo: "Memória em uso", unidade: "GB", series: [{ chave: "ram", nome: "Memória", cor: "var(--foreground)" }, { chave: "swap", nome: "Swap", cor: "var(--base)", tracejada: true }] }];
+  return s === "cpu" ? [t, uso("cpu"), { titulo: "Consumo da CPU", unidade: "W", series: [{ chave: "apu", nome: "Consumo da CPU", cor: "var(--cpu)" }] }] : s === "gpu" ? [t, uso("gpu"), consumoGpu()]
     : s === "ssd" ? [t, { titulo: "Leitura e escrita", unidade: "MB/s", series: [{ chave: "lido", nome: "Leitura", cor: "var(--ssd)" }, { chave: "escrito", nome: "Escrita", cor: "var(--base)", tracejada: true }] }] : [t];
 }
+export const eixoDe = (z: Quadro, L: Linha[]) => { if (z.y) return z.y; const v = L.flatMap(l => z.series.map(s => l[s.chave] as number)); return z.eixo ? z.eixo(v) : dominio(v, true); };
 export const linhaDe = (m: Minuto, t: number): Linha => ({ t, ...Object.fromEntries(Object.entries(CHAVE).map(([k, c]) => [k, m[c] == null ? null : m[c]! / (DIVIDE[k] ?? 1)])) });
 /** Minutos em linhas do grafico, com um vazio onde a medicao parou, e o uso de cada minuto para a dica. */
-function curva(M: Minuto[], d: Dia) {
-  const i0 = Date.parse(d.data + "T00:00:00-03:00") / 60000, out: Linha[] = [], med: [number, number][] = [], iv = (l: Contexto["intervalos"], t: number) => l.some(x => minutoDe(x.inicio) <= t + 0.5 && (x.fim.slice(0, 10) > d.data ? 1440 : minutoDe(x.fim)) > t + 0.5);
+function curva(M: Minuto[], d: Dia, i0: number) {
+  const out: Linha[] = [], med: [number, number][] = [], iv = (l: Contexto["intervalos"], t: number) => l.some(x => minutoDe(x.inicio) <= t + 0.5 && (x.fim.slice(0, 10) > d.data ? 1440 : minutoDe(x.fim)) > t + 0.5);
   for (const m of M) {
     const t = Math.round(m.ts / 60 - i0), u = out.at(-1); if (u && t - Number(u.t) > 2) out.push({ t: Number(u.t) + 1 });
     const j = d.usos.find(x => x.deteccao === "processo" && iv(x.intervalos, t)), a = d.usos.find(x => iv(x.intervalosFoco, t));
@@ -133,13 +134,13 @@ export function BlocoUso({ uso, itens, a, b, S, jogo, curto, chave }: { uso: str
     pe={fora[0] + fora[1] > 0 ? <p className="pn-nota">Ficaram fora {duracao(fora[0])} e {duracao(fora[1])} em segundo plano.</p> : undefined} />;
 }
 export function UmDia({ dias, rs, plano, d }: Base & { d: Dia }) {
-  const { e, abrir, filtrar } = useNav(), i = dias.indexOf(d), testes = testesDo(d.data, rs), c = concluirDia(d, testes), S = sensoresDe(e.s), q = usePedido<{ dia: Dia; minutos: Minuto[] }>(`/api/dia?data=${d.data}`, !DEMO && d.data === hoje() ? 60000 : undefined);
-  const [sel, setSel] = useState(""), [cursor, mover] = useState<number | null>(null), M = q.dados?.minutos, cv = useMemo(() => (M ? curva(M, d) : null), [M, d]), fr = frasesDia(d, testes);
+  const { e, abrir, filtrar } = useNav(), i = dias.indexOf(d), testes = testesDo(d.data, rs), c = concluirDia(d, testes), S = sensoresDe(e.s), q = usePedido<{ inicio: number; dia: Dia; minutos: Minuto[] }>(`/api/dia?data=${d.data}`, !DEMO && d.data === hoje() ? 60000 : undefined);
+  const [sel, setSel] = useState(""), [cursor, mover] = useState<number | null>(null), M = q.dados?.minutos, i0 = (q.dados?.inicio ?? 0) / 60, cv = useMemo(() => (M ? curva(M, d, i0) : null), [M, d, i0]), fr = frasesDia(d, testes);
   const X = useMemo((): [number, number] => { const v = [...(cv?.med.flat() ?? []), ...d.usos.flatMap(u => u.intervalos.flatMap(x => [minutoDe(x.inicio), x.fim.slice(0, 10) > d.data ? 1440 : minutoDe(x.fim)])), ...testes.flatMap(t => [minutoDe(t.inicio), minutoDe(t.fim)])].filter(x => x >= 0); return v.length ? [Math.floor(Math.min(...v) / 60) * 60, Math.min(1440, Math.ceil(Math.max(...v) / 60) * 60)] : [0, 1440]; }, [cv, d, testes.length]);
-  const altas = (M ?? []).filter(m => SENSORES.some(s => S.includes(s) && (m[`max_${s}_c`] ?? 0) >= (s === "ssd" ? 70 : 80))).map(m => Math.round(m.ts / 60 - Date.parse(d.data + "T00:00:00-03:00") / 60000)), usoSel = d.usos.find(u => u.app === e.uso), f = fr.find(x => x.id === sel);
+  const altas = (M ?? []).filter(m => SENSORES.some(s => S.includes(s) && (m[`max_${s}_c`] ?? 0) >= (s === "ssd" ? 70 : 80))).map(m => Math.round(m.ts / 60 - i0)), usoSel = d.usos.find(u => u.app === e.uso), f = fr.find(x => x.id === sel);
   const realces = f ? (f.id === "alta" ? juntar(altas) : f.realce?.faixas ?? []) : (usoSel?.intervalos ?? []).map(x => ({ de: minutoDe(x.inicio), ate: x.fim.slice(0, 10) > d.data ? 1440 : minutoDe(x.fim) }));
   const sp = [...S].filter(s => maximaDe(d, s) != null).sort((a, b) => LIMITE[a] - maximaDe(d, a)! - (LIMITE[b] - maximaDe(d, b)!))[0], mp = sp && (M ?? []).reduce<Minuto | null>((a, m) => ((m[`max_${sp}_c`] ?? -1) > (a?.[`max_${sp}_c`] ?? -1) ? m : a), null);
-  const pico = mp && e.s !== "ram" ? (() => { const t = Math.round(mp.ts / 60 - Date.parse(d.data + "T00:00:00-03:00") / 60000), v = mp[`max_${sp}_c`]!; return { t, v, nome: `${num(v)}${NB}°C às ${hhmm(t)}`, cor: `var(--${sp})` }; })() : null;
+  const pico = mp && e.s !== "ram" ? (() => { const t = Math.round(mp.ts / 60 - i0), v = mp[`max_${sp}_c`]!; return { t, v, nome: `${num(v)}${NB}°C às ${hhmm(t)}`, cor: `var(--${sp})` }; })() : null;
   const Q = quadros(e.s), med = cv?.out.filter(x => x.cpu !== undefined) ?? [], cada = Math.max(1, Math.ceil(med.length / 150)), cols = Q.flatMap(z => z.series.map(s => ({ ...s, un: z.unidade })));
   const fora = testes.filter(t => !cv?.med.some(([a, b]) => a <= minutoDe(t.fim) && b >= minutoDe(t.inicio)));
   const contra: Contra = { padrao: "Último dia com o mesmo uso", itens: dias.filter(x => x.data < d.data).reverse().slice(0, 60).map(x => ({ v: x.data, nome: diaCurto(x.data), extra: concluirDia(x, testesDo(x.data, rs)).selo })) }, comparou = [...d.usos.map(u => u.app), "ocioso"].some(u => valores(d, u) && anteriorCom(dias, d, u));
@@ -158,7 +159,7 @@ export function UmDia({ dias, rs, plano, d }: Base & { d: Dia }) {
         <Pesou d={d} sel={e.uso} escolher={escolheUso} /></div>
       <section className="pn-cartao pn-dir" id="pn-curva" aria-label="Medições do dia"><div className="pn-cab"><h2>Minuto a minuto</h2></div>
         {!cv ? (q.erro ? <p className="pn-vazio">Não deu para carregar as temperaturas deste dia. <Button variant="outline" onClick={q.denovo}>Tentar de novo</Button></p> : <Espera texto={`Carregando o dia ${ddmm(d.data)}…`} alto={20} />)
-          : <Alternar grafico={Q.map((z, n) => <figure key={z.titulo} className="pn-quadro"><figcaption>{(Q.length > 1 || !!e.s) && <h3>{z.titulo}</h3>}{(z.series.length > 1 || Q.length === 1) && <Legenda series={z.series} />}</figcaption><Grafico dados={cv.out} series={z.series} y={z.y ?? dominio(cv.out.flatMap(l => z.series.map(s => l[s.chave] as number)), true)} unidade={z.unidade} x={X} eixo="relogio" limites={z.limites} altura={n ? 170 : 300} realces={realces} pico={n ? null : pico} sincronia="dia" aoMover={mover} rotulo={`${z.titulo} por minuto em ${ddmm(d.data)}`} /></figure>)}
+          : <Alternar grafico={Q.map((z, n) => <figure key={z.titulo} className="pn-quadro"><figcaption>{(Q.length > 1 || !!e.s) && <h3>{z.titulo}</h3>}{(z.series.length > 1 || Q.length === 1) && <Legenda series={z.series} />}</figcaption><Grafico dados={cv.out} series={z.series} y={eixoDe(z, cv.out)} unidade={z.unidade} x={X} eixo="relogio" limites={z.limites} altura={n ? 170 : 300} realces={realces} pico={n ? null : pico} sincronia="dia" aoMover={mover} rotulo={`${z.titulo} por minuto em ${ddmm(d.data)}`} /></figure>)}
             tabela={<><Tabela alta rotulo={`Tabela de leituras de ${ddmm(d.data)}`} colunas={["Hora", ...cols.map(s => `${s.nome}, ${s.un}`)]} numericas={cols.map((_, n) => n + 1)} linhas={med.filter((_, n) => n % cada === 0).map(l => [hhmm(Number(l.t)), ...cols.map(s => valor(l[s.chave] as number | null, s.un === "W" || s.un === "%" ? 0 : 1))])} />{cada > 1 && <p className="pn-nota">Mostra um minuto a cada {cada}.</p>}</>} />}
         <LinhaDetalhe d={d} testes={testes} x={X} medidos={cv?.med ?? []} cursor={cursor} uso={e.uso} escolher={escolheUso} /><LegendaLinha detalhe />
         {cv && fora.length > 0 && <p className="pn-nota">Sem medição contínua durante {fora.length === 1 ? "o teste" : "os testes"} das {fora.map(t => hora(t.inicio)).join(" e ")}. As leituras estão em Ver resultado.</p>}<p className="pn-nota">A linha é a média de cada minuto, então a máxima do dia pode ficar acima dela. Onde não há linha, não houve medição.</p></section>

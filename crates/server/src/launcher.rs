@@ -17,6 +17,8 @@ pub trait Launcher: Send + Sync {
 }
 
 pub struct Systemd {
+    /// Always `UNIT` outside the tests of this file: nothing at run time chooses the unit or the program.
+    unit: &'static str,
     /// Resolved at startup: after an upgrade, `/proc/self/exe` would point to a deleted file.
     program: PathBuf,
     environment: Vec<(&'static str, PathBuf)>,
@@ -31,11 +33,11 @@ impl Systemd {
             // The unit runs in another directory.
             .map(|(name, value)| Ok((name, std::path::absolute(value)?)))
             .collect::<std::io::Result<_>>()?;
-        Ok(Self { program, environment })
+        Ok(Self { unit: UNIT, program, environment })
     }
 
     fn start_arguments(&self) -> Vec<OsString> {
-        let mut arguments = vec![OsString::from(format!("--unit={UNIT}"))];
+        let mut arguments = vec![OsString::from(format!("--unit={}", self.unit))];
         arguments.extend(
             [
                 "--user",
@@ -67,14 +69,14 @@ fn command(program: &str, arguments: &[OsString]) -> Result<String, String> {
 impl Launcher for Systemd {
     fn active(&self) -> bool {
         // `is-active` exits with an error for "activating", so the state is read from `show`.
-        command("systemctl", &["--user", "show", "--property=ActiveState", "--value", UNIT].map(OsString::from))
+        command("systemctl", &["--user", "show", "--property=ActiveState", "--value", self.unit].map(OsString::from))
             .is_ok_and(|state| matches!(state.as_str(), "active" | "activating" | "deactivating"))
     }
     fn start(&self) -> Result<(), String> {
         command("systemd-run", &self.start_arguments()).map(drop)
     }
     fn stop(&self) -> Result<(), String> {
-        command("systemctl", &["--user", "stop", UNIT].map(OsString::from)).map(drop)
+        command("systemctl", &["--user", "stop", self.unit].map(OsString::from)).map(drop)
     }
 }
 
@@ -91,6 +93,7 @@ mod tests {
     #[test]
     fn the_unit_has_the_safety_limits_and_the_same_data() {
         let systemd = Systemd {
+            unit: UNIT,
             program: "/opt/a b/phlegethon".into(),
             environment: vec![("PHLEGETHON_DATA", "/tmp/some data".into())],
         };
@@ -106,6 +109,64 @@ mod tests {
             assert!(arguments.iter().any(|a| a == expected), "{expected}");
         }
         assert_eq!(arguments[arguments.len() - 3..], ["--", "/opt/a b/phlegethon", "test"]);
+    }
+
+    /// Takes the lock, writes one line per second and ends on SIGINT, like the load test, but loads nothing.
+    const REHEARSAL: &str = r##"#!/bin/bash
+[ "$1" = test ] || exit 9
+exec 9>"$PHLEGETHON_DATA/teste.lock"; flock -n 9 || exit 1
+mkdir -p "$PHLEGETHON_DATA/logs"; log="$PHLEGETHON_DATA/logs/log-$(date +%Y%m%d-%H%M%S).csv"
+trap 'echo "# INTERROMPIDO pelo usuario | ensaio" >> "$log"; exit 2' INT
+echo hora,fase,cpu_C,nvme_C,gpu_C,gpu_W,gpu_uso,power_brake,apu_W > "$log"
+for i in {1..120}; do
+    phase=repouso; [ "$i" -gt 4 ] && phase=cpu
+    echo "$(date '+%F %T'),$phase,$((40 + i % 9)),41,42,12.5,3,Not Active,15" >> "$log"; sleep 1
+done
+"##;
+
+    /// The real path through systemd, with a harmless program in a unit of its own:
+    /// `cargo test -p phlegethon-server -- --ignored rehearsal`
+    #[tokio::test]
+    #[ignore = "starts a unit in the systemd of the user"]
+    async fn rehearsal_of_start_and_stop() {
+        use axum::body::{Body, to_bytes};
+        use phlegethon_core::{config::Config, paths::DataDir};
+        use std::{fs, os::unix::fs::PermissionsExt, thread::sleep, time::Duration};
+        use tower::ServiceExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("fake phlegethon");
+        fs::write(&program, REHEARSAL).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let data = DataDir::new(dir.path().join("some data"));
+        fs::create_dir_all(data.root()).unwrap();
+        let environment = vec![("PHLEGETHON_DATA", data.root().to_path_buf())];
+        let systemd = Systemd { unit: "phlegethon-ensaio", program, environment };
+        let app = crate::App::new(&data, &Config::default(), true, Box::new(systemd)).unwrap();
+        let call = async |method: &str, route: &str| {
+            let request = axum::http::Request::builder()
+                .method(method)
+                .uri(format!("/api/teste{route}"))
+                .header("host", "localhost")
+                .header("x-painel", "1");
+            let response = crate::router(app.clone()).oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+            let status = response.status().as_u16();
+            (status, String::from_utf8(to_bytes(response.into_body(), 9999).await.unwrap().to_vec()).unwrap())
+        };
+
+        assert_eq!(call("POST", "/iniciar").await, (200, "{\"ok\":true}".into()));
+        sleep(Duration::from_secs(2));
+        let state: serde_json::Value = serde_json::from_str(&call("GET", "").await.1).unwrap();
+        let second = call("POST", "/iniciar").await;
+        let held = locked(&data.test_lock());
+        let stopped = call("POST", "/parar").await;
+        // Checked only now, so that a failure does not leave the unit running.
+        assert_eq!((&state["rodando"], &state["fase"]), (&true.into(), &"repouso".into()), "{state}");
+        assert_eq!((second.0, held, stopped.0), (409, true, 200), "{second:?} {stopped:?}");
+        assert!(!app.launcher.active() && !locked(&data.test_lock()));
+        let log = fs::read_dir(data.logs()).unwrap().next().unwrap().unwrap().path();
+        assert!(fs::read_to_string(log).unwrap().contains("# INTERROMPIDO"));
+        assert_eq!(call("POST", "/parar").await, (409, "Nenhum teste em andamento.".into()));
     }
 
     #[test]

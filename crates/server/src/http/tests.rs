@@ -2,7 +2,7 @@ use super::*;
 use crate::{Launcher, weather::Weather};
 use axum::body::{Body, to_bytes};
 use phlegethon_core::{
-    config::{Config, Location},
+    config::{Config, Limits, Location},
     db::open_writer,
     paths::DataDir,
     testlog,
@@ -220,6 +220,28 @@ async fn simulated_and_real_data_do_not_mix() {
 }
 
 #[tokio::test]
+async fn the_limits_are_the_ones_of_this_machine() {
+    let mut f = fixture(false);
+    Arc::get_mut(&mut f.app).unwrap().limits = Limits { cpu_c: 85, gpu_c: 80, ssd_c: 70 };
+    let limits = async |path: &str| f.json(path).await["limites"].clone();
+    let own = |w: Option<f64>| serde_json::json!({ "cpu": 85, "gpu": 80, "ssd": 70, "gpuW": w });
+    assert_eq!(limits("/api/rodadas").await, own(None));
+
+    let db = open_writer(&f.app.real.data.database()).unwrap();
+    db.execute_batch("insert into boot(n,id) values(1,'a'),(2,'b'); insert into limite_gpu values(1,220)").unwrap();
+    // The card of the previous boot may be gone.
+    assert_eq!(limits("/api/rodadas").await, own(None));
+    db.execute("insert into limite_gpu values(2,142.5)", []).unwrap();
+    assert_eq!(limits("/api/rodadas").await, own(Some(142.5)));
+    db.execute("drop table limite_gpu", []).unwrap();
+    assert_eq!(limits("/api/rodadas").await, own(None));
+
+    // The simulated tests ran under the default limits.
+    let demo = limits("/api/rodadas?demo=1").await;
+    assert_eq!(demo, serde_json::json!({ "cpu": 90, "gpu": 90, "ssd": 80, "gpuW": null }));
+}
+
+#[tokio::test]
 async fn ids_and_dates_cannot_reach_other_files() {
     let f = fixture(false);
     write_log(&f.app.real.data, "20260310-100000", 70);
@@ -241,7 +263,7 @@ async fn ids_and_dates_cannot_reach_other_files() {
 async fn empty_data_and_unknown_routes() {
     let f = fixture(true);
     assert_eq!(f.json("/api/dias").await, serde_json::json!([]));
-    assert_eq!(f.json("/api/agora").await, serde_json::Value::Null);
+    assert_eq!(f.json("/api/agora").await, serde_json::json!([]));
     let runs = f.json("/api/rodadas").await;
     assert_eq!((&runs["local"]["cidade"], &runs["rodadas"]), (&"Exemplo".into(), &serde_json::json!([])));
     assert_eq!(runs["fases"][5], serde_json::json!(["cpu+gpu", 600]));
