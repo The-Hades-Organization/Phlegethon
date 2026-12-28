@@ -67,7 +67,7 @@ fn clear(dir: &Path, ours: impl Fn(&str) -> bool) -> io::Result<()> {
 }
 
 fn timestamp(day: i8, hour: i8, minute: i8, second: i8, tz: &TimeZone) -> anyhow::Result<i64> {
-    Ok(date(2026, 12, day).at(hour, minute, second, 0).to_zoned(tz.clone())?.timestamp().as_second())
+    Ok(date(2026, 12, day).at(hour, minute, second, 0).to_zoned_datetime(tz.clone())?.timestamp().as_second())
 }
 
 struct Week<'a> {

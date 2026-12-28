@@ -29,7 +29,7 @@ fn tenth(v: f64) -> f64 {
 
 /// Outdoor temperature at `ts`, between the hourly values like the panel reads them.
 pub fn air(ts: i64, tz: &TimeZone) -> f64 {
-    let t = Timestamp::from_second(ts).unwrap_or(Timestamp::UNIX_EPOCH).to_zoned(tz.clone());
+    let t = Timestamp::from_second(ts).unwrap_or(Timestamp::UNIX_EPOCH).to_zoned_datetime(tz.clone());
     let at = |hour: i8| tenth(of_hour(t.day(), f64::from(hour)));
     let (a, b) = (at(t.hour()), at((t.hour() + 1).min(23)));
     a + (b - a) * f64::from(t.minute()) / 60.0
