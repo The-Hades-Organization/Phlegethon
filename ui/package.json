@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "test": "bun test --preload ./src/painel/exportar/preparo.ts src"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
@@ -13,11 +14,19 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "gsap": "^3.13.0",
+    "jspdf": "4.2.1",
+    "jspdf-autotable": "5.0.9",
     "lucide-react": "^1.96.0",
     "motion": "^12.23.12",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "recharts": "3.8.0"
+  },
+  "overrides": {
+    "canvg": "file:./src/painel/exportar/vazio",
+    "core-js": "file:./src/painel/exportar/vazio",
+    "dompurify": "file:./src/painel/exportar/vazio",
+    "html2canvas": "file:./src/painel/exportar/vazio"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

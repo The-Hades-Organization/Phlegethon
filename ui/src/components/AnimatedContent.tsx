@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
 import { gsap } from 'gsap';
+import { calm } from '@/lib/calm';
 
 // Mount only: ScrollTrigger was removed because, once registered, it keeps a requestAnimationFrame loop running forever.
 // Mounting a page with charts can take longer than the animation; without this the entrance would be skipped.
@@ -83,7 +84,7 @@ const AnimatedContent = ({
     const el = ref.current;
     if (!el) return undefined;
 
-    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const reduce = calm();
 
     const ctx = gsap.context(() => {
       const targets: Element[] = stagger > 0 && el.children.length ? Array.from(el.children) : [el];

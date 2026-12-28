@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
+import { calm } from '@/lib/calm';
 
 type Easing = 'smooth' | 'linear' | 'snappy';
 type Trigger = 'loop' | 'hover' | 'view';
@@ -142,7 +143,7 @@ const ShinyText = ({
     const root = rootRef.current;
     if (!root) return undefined;
 
-    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const reduce = calm();
     const state = {
       pos: null as number | null,
       vel: 0,

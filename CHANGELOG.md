@@ -12,4 +12,6 @@ First version, not released yet.
 - Sessions by app: Steam games by process, and other apps by the window in focus, on Hyprland.
 - Load test in eight phases, with temperature cut-offs, a watchdog and a log that survives a power cut.
 - Local panel with days, comparisons, load tests and live readings.
+- Reports of each tab in PDF, CSV and JSON, with the filters in use.
+- Animated background for each tab, and a switch that turns motion off.
 - Simulated week, to see the panel without a history.

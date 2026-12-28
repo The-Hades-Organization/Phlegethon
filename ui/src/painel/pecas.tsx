@@ -1,16 +1,19 @@
 import { type ReactNode, useState } from "react";
 import { AppWindow, ChartLine, Check, CircleQuestionMark, CloudSun, CodeXml, Cpu, Dices, Equal, Flame, Gamepad2, Globe, Gpu, HardDrive, LoaderCircle, type LucideIcon, MemoryStick, Moon, OctagonAlert, Table2, TrendingDown, TrendingUp, X, ZapOff } from "lucide-react";
 import { CartesianGrid, Line, LineChart, ReferenceArea, ReferenceDot, ReferenceLine, XAxis, YAxis } from "recharts";
+import LatticeLoader from "@/components/LatticeLoader";
+import RubberSegment from "@/components/RubberSegment";
+import ScrollReveal from "@/components/ScrollReveal";
+import StatusMark from "@/components/StatusMark";
+import WarmTooltip from "@/components/WarmTooltip";
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DEMO, type Veredito } from "@/lib/api";
 import { useMidia } from "./estado";
 import type { Tom } from "./regras";
 import { casasDe, curto, EXPLICA, fase, hhmm, LIMITE, LIMITE_GPU_W, lista, NB, NOME, num, ROTULO, type Sensor, SENSORES, tempo } from "./texto";
+import "./componentes.css";
 
 /* ---------- icones: um conceito, um icone ---------- */
 export const ICONE_SENSOR: Record<Sensor | "ram", LucideIcon> = { cpu: Cpu, gpu: Gpu, ssd: HardDrive, ram: MemoryStick };
@@ -21,16 +24,24 @@ export function NomeSensor({ s, children }: { s: Sensor | "ram"; children?: Reac
 }
 export function NomeUso({ uso, categoria, children }: { uso: string; categoria?: string | null; children: ReactNode }) { const I = iconeUso(uso, categoria); return <span className="pn-ic"><I aria-hidden />{children}</span>; }
 export function Selo({ tom, children }: { tom: Tom; children: ReactNode }) { const I = TONS[tom]; return <Badge className="pn-selo" data-tom={tom}><I aria-hidden strokeWidth={2.5} />{children}</Badge>; }
-export function Marca({ tom }: { tom: Tom }) { const I = TONS[tom]; return <span className="pn-marca" data-tom={tom} aria-hidden><I strokeWidth={2.25} /></span>; }
+/** Certo e errado se desenham ao surgir; os outros tons nao tem traco proprio e ficam com o icone. */
+export function Marca({ tom }: { tom: Tom }) { const I = TONS[tom]; if (tom === "ok" || tom === "falha") return <StatusMark status={tom === "ok" ? "done" : "failed"} draw />; return <span className="pn-marca" data-tom={tom} aria-hidden><I strokeWidth={2.25} /></span>; }
 /** Firme = selo preenchido; provavel = contorno tracejado, mais a palavra. */
 export function Julgamento({ v }: { v: Veredito }) {
   const I = v.startsWith("melhora") ? TrendingDown : v.startsWith("piora") ? TrendingUp : Equal;
   return <Dica texto={EXPLICA[v]}><span className="pn-julg" data-v={v}><I aria-hidden />{ROTULO[v]}</span></Dica>;
 }
-export function Dica({ texto, children }: { texto: string; children: ReactNode }) { return <Tooltip><TooltipTrigger render={<span className="pn-termo" />} tabIndex={0}>{children}</TooltipTrigger><TooltipContent className="pn pn-tip">{texto}</TooltipContent></Tooltip>; }
+export function Dica({ texto, children }: { texto: string; children: ReactNode }) { return <WarmTooltip content={texto}><span className="pn-termo" tabIndex={0}>{children}</span></WarmTooltip>; }
+/** Titulo de secao: as palavras sobem quando ele entra na tela. Para textos que nao mudam a cada leitura. */
+export const Titulo = ({ children }: { children: string }) => <ScrollReveal>{children}</ScrollReveal>;
+/** Abas do painel. Tocar na aba aberta volta ao inicio dela. */
+export function BarraAbas({ abas, valor, trocar, rotulo }: { abas: { v: string; nome: string; icone: LucideIcon; ponto?: string }[]; valor: string; trocar: (v: string) => void; rotulo: string }) {
+  return <RubberSegment kind="tablist" size="lg" className="pn-abas" aria-label={rotulo} value={valor} onChange={trocar} onReselect={trocar} equalSlots={false}
+    items={abas.map(a => ({ value: a.v, icon: <a.icone aria-hidden />, label: <>{a.nome}{a.ponto && <i className="pn-ponto" role="img" aria-label={a.ponto} />}</> }))} />;
+}
 export const Ar = ({ children }: { children: ReactNode }) => <span className="pn-ic pn-ar"><CloudSun aria-hidden />{children}</span>;
 export const Simulado = () => (DEMO ? <span className="pn-simulado"><Dices aria-hidden />Simulado</span> : null);
-export const Espera = ({ texto, alto = 14 }: { texto: string; alto?: number }) => <div className="pn-espera" role="status"><span>{texto}</span><Skeleton style={{ height: `${alto}rem` }} /></div>;
+export const Espera = ({ texto, alto = 14 }: { texto: string; alto?: number }) => <div className="pn-espera pn-quieto" style={{ minHeight: `${alto}rem` }}><LatticeLoader label={texto} /></div>;
 
 /** `num` = indices das colunas numericas: alinhadas a direita, com a unidade no cabecalho. */
 export function Tabela({ colunas, linhas, numericas = [], rotulo, alta }: { colunas: ReactNode[]; linhas: ReactNode[][]; numericas?: number[]; rotulo: string; alta?: boolean }) {
@@ -47,8 +58,8 @@ export function Maxima({ s, v, casas = 1 }: { s: Sensor; v: number | null; casas
 }
 export function Alternar({ grafico, tabela }: { grafico: ReactNode; tabela: ReactNode }) {
   const [v, set] = useState("grafico");
-  return <Tabs value={v} onValueChange={x => set(String(x))} className="pn-alternar"><div className="pn-alternar-topo"><Simulado /><TabsList aria-label="Ver como"><TabsTrigger value="grafico"><ChartLine aria-hidden />Gráfico</TabsTrigger><TabsTrigger value="tabela"><Table2 aria-hidden />Tabela</TabsTrigger></TabsList></div>
-    <TabsContent value="grafico">{grafico}</TabsContent><TabsContent value="tabela">{tabela}</TabsContent></Tabs>;
+  return <div className="pn-alternar"><div className="pn-alternar-topo"><Simulado /><RubberSegment aria-label="Ver como" value={v} onChange={set} items={[{ value: "grafico", label: "Gráfico", icon: <ChartLine aria-hidden /> }, { value: "tabela", label: "Tabela", icon: <Table2 aria-hidden /> }]} /></div>
+    {v === "grafico" ? <div>{grafico}</div> : <div>{tabela}</div>}</div>;
 }
 
 /* ---------- graficos ---------- */

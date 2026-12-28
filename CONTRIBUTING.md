@@ -15,7 +15,7 @@ Thanks for your interest. Issues and pull requests are welcome in English or Bra
 You need Rust (`rust-toolchain.toml` pins the version) and [Bun](https://bun.sh). The commands CI runs:
 
 ```sh
-(cd ui && bun install --frozen-lockfile && bun run check && bun run build)
+(cd ui && bun install --frozen-lockfile && bun run check && bun run test && bun run build)
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked

@@ -3,6 +3,7 @@
 // proportional typeface. Without `words` there is no cycling timer.
 
 import { CSSProperties, HTMLAttributes, useEffect, useMemo, useRef, useState } from 'react';
+import { useMovimento } from '@/painel/movimento';
 
 type TileState = {
   current: string;
@@ -169,27 +170,6 @@ const clampUnit = (value: number) => Math.min(1, Math.max(0, Number(value) || 0)
 
 const round = (value: number) => Number(value.toFixed(3));
 
-const getReducedMotion = () =>
-  typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-
-const usePrefersReducedMotion = () => {
-  const [prefersReduced, setPrefersReduced] = useState(getReducedMotion);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-
-    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const handleChange = () => setPrefersReduced(mediaQuery.matches);
-
-    handleChange();
-    mediaQuery.addEventListener('change', handleChange);
-
-    return () => mediaQuery.removeEventListener('change', handleChange);
-  }, []);
-
-  return prefersReduced;
-};
-
 const SplitFlapText = ({
   words = ['LAUNCH READY', 'SYNC ONLINE', 'SIGNAL LIVE'],
   text,
@@ -215,7 +195,7 @@ const SplitFlapText = ({
   style = {},
   ...props
 }: SplitFlapTextProps) => {
-  const prefersReducedMotion = usePrefersReducedMotion();
+  const prefersReducedMotion = !useMovimento().ativo;
   const rafRef = useRef<number | null>(null);
   const shownRef = useRef<string | null>(null);
   const fromRef = useRef<string | null>(null);
