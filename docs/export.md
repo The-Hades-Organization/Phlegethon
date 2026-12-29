@@ -34,6 +34,12 @@ pandas.read_csv(path, sep=";", decimal=",", encoding="utf-8-sig")
 
 `raw` is the measured difference, and `adjusted` is the difference minus the change in outdoor air. `verdict` is one of `better`, `probably-better`, `same`, `probably-worse` and `worse`.
 
+## Kernel errors
+
+The report of a day has the table `kernel_errors` in the PDF and the JSON: first and last time, number of records and text. Corrected PCIe errors from older builds go to `corrected_pcie_errors`. See [how repeats are grouped](data.md#kernel-errors).
+
+The CSV of a day does not have them. It has one row for each measured minute, and an error can come more than once in a minute, or in a minute without a measurement. The report of **Dias** has one row for each day, so there the three formats carry the number of errors, and the CSV and JSON also the number of records. The cell is empty when nothing was recorded.
+
 ## Limits
 
 - Outdoor air is an estimate, not the temperature of the room.

@@ -13,6 +13,7 @@ phlegethon-core.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 jiff.workspace = true
+regex.workspace = true
 rusqlite.workspace = true
 rust-embed.workspace = true
 serde.workspace = true

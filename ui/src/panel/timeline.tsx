@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { Day, Interval, Run, Usage } from "@/lib/api";
 import type { Range } from "./axes";
 import { usageIcon } from "./pieces";
-import { conclude, endOf, outages } from "./rules";
+import { conclude, endOf, kernelErrors, kernelSeal, loggedAt, outages } from "./rules";
 import { fromTo, minutesText, clock, list, minuteOf, appName, plural } from "./text";
 
 const readable = (l: Interval[]) =>
@@ -83,6 +83,20 @@ function Events({ day, runs, x }: { day: Day; runs: Run[]; x: Range }) {
     </>
   );
 }
+/** A row of its own: an error right before a stop would hide behind the icon of the stop. */
+const KernelMarks = ({ day, x }: { day: Day; x: Range }) => (
+  <span className="pn-track-kernel">
+    {kernelErrors(day).flatMap((error, n) =>
+      error.intervals.map(i => (
+        <span
+          key={`${n}-${i.start}`}
+          style={scale(x)(minuteOf(i.start), endOf(i))}
+          title={`${error.text}\n${loggedAt(error)}`}
+        />
+      )),
+    )}
+  </span>
+);
 /** Games open at the same time share the height, so that none hides the other. */
 function lanes(usages: Usage[]) {
   const ends: number[] = [];
@@ -108,8 +122,12 @@ export function ShortTimeline({ day, runs, usage }: { day: Day; runs: Run[]; usa
     <span
       className="pn-timeline"
       role="img"
-      aria-label={[...games, ...apps.slice(0, 3)].map(usageLabel).join(". ") || "Nenhum app registrado"}
+      aria-label={[
+        [...games, ...apps.slice(0, 3)].map(usageLabel).join(". ") || "Nenhum app registrado",
+        ...kernelErrors(day).map(error => `Erro do kernel: ${loggedAt(error).toLowerCase()}`),
+      ].join(". ")}
     >
+      {kernelSeal(day) && <KernelMarks day={day} x={WHOLE_DAY} />}
       <span className="pn-track">
         {games.map(usage => (
           <span
@@ -171,6 +189,10 @@ export const TimelineLegend = ({ detail }: { detail?: boolean }) => (
       <ZapOff aria-hidden />
       parada inesperada
     </li>
+    <li>
+      <i className="pn-l-kernel" aria-hidden />
+      erro do kernel
+    </li>
   </ul>
 );
 
@@ -211,6 +233,12 @@ export function DetailTimeline({
             <Events day={day} runs={runs} x={x} />
           </span>
         </div>
+        {kernelSeal(day) && (
+          <div className="pn-band">
+            <span className="n">Erros do kernel</span>
+            <KernelMarks day={day} x={x} />
+          </div>
+        )}
         {visible.map(u => {
           const I = usageIcon(u.app, u.category);
           return (

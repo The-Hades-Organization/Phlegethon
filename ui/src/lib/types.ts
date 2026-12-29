@@ -104,6 +104,19 @@ export type Usage = Part & {
   /** For games these are inside `intervals`. */
   focusIntervals: Interval[];
 };
+/** A serious message of the kernel log and its repeats, which can differ in addresses, ids and quantities. */
+export type KernelError = {
+  /** As logged the first time. */
+  text: string;
+  count: number;
+  varies: boolean;
+  /** A PCIe error that the link corrected by itself, from builds that still recorded them. */
+  corrected: boolean;
+  first: string;
+  last: string;
+  /** Empty for the corrected ones. */
+  intervals: Interval[];
+};
 export type Day = {
   date: string;
   onMinutes: number;
@@ -113,7 +126,7 @@ export type Day = {
   weather: { mean: number; max: number } | null;
   usages: Usage[];
   outages: { time: string }[];
-  events: { time: string; kind: string | null; detail: string | null }[];
+  kernelErrors: KernelError[];
 };
 /** A row of the database, with its own column names: `cpu_c`, `gpu_w`, `max_ssd_c`... */
 export type Row = { ts: number } & Record<string, Reading>;

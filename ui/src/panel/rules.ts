@@ -5,6 +5,7 @@ import type {
   Day,
   DayChange,
   Interval,
+  KernelError,
   Part,
   PhaseSummary,
   PlanPhase,
@@ -23,6 +24,8 @@ import {
   phaseOf,
   degrees,
   clock,
+  atHour,
+  fromTo,
   LIMIT,
   GPU_W_LIMIT,
   list,
@@ -44,7 +47,7 @@ import {
   secondsText,
 } from "./text";
 
-export type Tone = "ok" | "high" | "limit" | "failure" | "outage" | "doubt" | "progress";
+export type Tone = "ok" | "high" | "limit" | "failure" | "outage" | "kernel" | "doubt" | "progress";
 export type Conclusion = { tone: Tone; seal: string; title: string };
 /** The part of the chart the phrase points at. */
 export type Highlight = {
@@ -53,7 +56,15 @@ export type Highlight = {
   phase?: string;
   power?: boolean;
 };
-export type Phrase = { id: string; tone: Tone; text: string; support?: string; highlight?: Highlight };
+export type Phrase = {
+  id: string;
+  tone: Tone;
+  text: string;
+  support?: string;
+  highlight?: Highlight;
+  /** Text of the machine, in English and with long words. */
+  raw?: boolean;
+};
 
 const IN: Record<Sensor, string> = { cpu: "na CPU", gpu: "na GPU", ssd: "no SSD" };
 /** Minute of the day where an interval ends; the ones that cross midnight stop at 24 h. */
@@ -376,6 +387,49 @@ export function outages(day: Day, runs: Run[]): Outage[] {
     return { time, during: inTest ? "durante um teste" : usage ? `com ${appName(usage.app)} aberto` : "" };
   });
 }
+
+/* ---------- kernel errors: what was logged, never what it caused ---------- */
+/** Different errors of the day. The PCIe ones that were corrected do not count, do not mark the day and stay apart. */
+export const kernelErrors = (day: Day) => day.kernelErrors.filter(error => !error.corrected);
+export const correctedErrors = (day: Day) => day.kernelErrors.filter(error => error.corrected);
+export const recordsOf = (errors: KernelError[]) => errors.reduce((sum, error) => sum + error.count, 0);
+/** null when nothing was recorded, which is not a proof that nothing happened. */
+export const kernelSeal = (day: Day) => {
+  const { length } = kernelErrors(day);
+  return length ? plural(length, "erro do kernel", "erros do kernel") : null;
+};
+export function loggedAt({ count, first, last }: KernelError): string {
+  const [from, to] = [clock(first), clock(last)];
+  const at = from === to ? atHour(from) : fromTo(from, to);
+  return count > 1 ? `${plural(count, "registro", "registros")}, ${at}` : capitalize(at);
+}
+export const KERNEL_NOTE =
+  "São mensagens do registro do kernel, no texto original. Elas não provam o que causou uma parada.";
+export const REPEATS_NOTE =
+  "Mensagens iguais contam juntas, mesmo que mudem endereços, números de processo ou quantidades. O texto é o do primeiro registro.";
+export const CORRECTED_NOTE =
+  "Versões anteriores do Phlegethon gravavam estes avisos do barramento PCIe, que o kernel marca como corrigidos, e os detalhes deles. A versão atual não grava. Não entram na contagem, na linha do tempo nem na marca do dia.";
+export const kernelPhrases = (day: Day): Phrase[] =>
+  kernelErrors(day).map((error, n) => ({
+    id: `kernel-${n}`,
+    tone: "kernel",
+    text: error.text,
+    raw: true,
+    support: `${loggedAt(error)}.`,
+    highlight: { spans: errorSpans([error]) },
+  }));
+/** A little to each side, or a moment would not show on the chart. */
+const errorSpans = (errors: KernelError[]) =>
+  errors
+    .flatMap(error => error.intervals.map(i => ({ from: minuteOf(i.start) - 1, to: endOf(i) + 1 })))
+    .sort((a, b) => a.from - b.from)
+    .reduce<{ from: number; to: number }[]>((spans, next) => {
+      const last = spans.at(-1);
+      if (last && next.from - last.to < 2) last.to = Math.max(last.to, next.to);
+      else spans.push(next);
+      return spans;
+    }, []);
+
 const atLimit = (day: Day) => SENSORS.filter(sensor => (peakOf(day, sensor) ?? 0) >= LIMIT[sensor]);
 /** Sensors that had minutes of high temperature, and how many. */
 const highSensors = ({ minutesAbove }: Day) => {
@@ -423,6 +477,12 @@ export function concludeDay(day: Day, runs: Run[]): Conclusion {
       title: `${on}, ${names} ${high.length > 1 ? "tiveram" : "teve"} temperatura alta, mas a máquina não parou.`,
     };
   }
+  if (kernelErrors(day).length)
+    return {
+      tone: "kernel",
+      seal: kernelSeal(day)!,
+      title: `${on}, a máquina não parou, mas o kernel registrou ${plural(kernelErrors(day).length, "erro", "erros")}.`,
+    };
   if (!withReading(peaksOf(day)).length)
     return {
       tone: "doubt",
@@ -462,7 +522,9 @@ export function summarizePeriod(days: Day[], runs: Run[]): { title: string; weig
     const hot = hotDays.length
       ? `Temperatura alta em ${plural(hotDays.length, "dia", "dias")}.`
       : "Nenhuma temperatura alta.";
-    title = `Em ${plural(days.length, "dia medido", "dias medidos")}, a máquina ${stopped}. ${hot}`;
+    const logged = days.filter(day => kernelSeal(day)).length;
+    const kernel = logged ? ` Erros do kernel em ${plural(logged, "dia", "dias")}.` : "";
+    title = `Em ${plural(days.length, "dia medido", "dias medidos")}, a máquina ${stopped}. ${hot}${kernel}`;
   }
   if (!top) return { title, weighed: null };
   const also =
@@ -502,6 +564,17 @@ export function dayPhrases(day: Day, runs: Run[]): Phrase[] {
       support: "O registro não mostra a causa. Desligar segurando o botão deixa o mesmo sinal.",
       highlight: { spans: p.map(x => ({ from: minuteOf(x.time) - 6, to: minuteOf(x.time) + 2 })) },
     });
+  const errors = kernelErrors(day);
+  if (errors.length) {
+    const [n, records] = [errors.length, recordsOf(errors)];
+    out.push({
+      id: "kernel",
+      tone: "kernel",
+      text: `O kernel registrou ${plural(n, "erro", "erros diferentes")}${records > n ? `, com ${plural(records, "registro", "registros")} ao todo` : ""}.`,
+      support: "O registro não diz se um erro tem relação com uma parada ou com a temperatura.",
+      highlight: { spans: errorSpans(errors) },
+    });
+  }
   const q = highSensors(day);
   if (withData.length) {
     const support = `Máximas do dia: ${list(withData.map(sensor => `${NAME[sensor]} ${degrees(peaks[sensor]!)}`))}.`;

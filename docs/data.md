@@ -26,6 +26,18 @@ A PCIe error that the link corrected by itself is not recorded. Builds from befo
 
 A boot that did not end cleanly means that the machine froze, lost power, or that the collector was killed. The data does not tell which.
 
+### Kernel errors
+
+The panel shows each error as it was logged, with the first and the last time, and never says what caused it. Repeats of a message count as one error:
+
+- They may differ in memory addresses, process ids, sectors, times and quantities.
+- The device, the PCI address, the program, the CPU, the Xid and the status or error code must be the same. When it is not clear, the messages stay apart.
+- The count is per second: the same text twice in the same second is recorded once.
+
+A PCIe error that the link corrected by itself is noise, and older builds recorded it. Those rows stay in the database. The panel keeps them folded at the end of the list of the day, and they do not count, mark the day or go on the timeline.
+
+A day without kernel errors means that none was recorded. If your user cannot read the system journal, none ever is.
+
 ## Where it is
 
 Everything is under `~/.local/share/phlegethon`, or `PHLEGETHON_DATA` if you set it:

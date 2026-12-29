@@ -1,6 +1,6 @@
 // One builder for each screen. It gets what the screen already worked out (filters, title, comparisons) and only
 // arranges it: the file cannot disagree with what is in front of the person.
-import type { Comparison, Day, DayChange, PlanPhase, Row, Run, RunDetail, Sample } from "@/lib/api";
+import type { Comparison, Day, DayChange, KernelError, PlanPhase, Row, Run, RunDetail, Sample } from "@/lib/api";
 import { dayNumber, type Range, valueRange } from "../axes";
 import {
   type ChartRow,
@@ -19,12 +19,16 @@ import {
   comparisonNotes,
   conclude,
   concludeDay,
+  CORRECTED_NOTE,
+  correctedErrors,
   countVerdicts,
   type DayPair,
   dayMeasures,
   explainOpposite,
   HOT_NOTE,
   isGame,
+  KERNEL_NOTE,
+  kernelErrors,
   matching,
   MINUTES_NOTE,
   nothingToCompare,
@@ -36,6 +40,8 @@ import {
   phasePeaks,
   phaseSpans,
   type Phrase,
+  recordsOf,
+  REPEATS_NOTE,
   RUNS_NOTE,
   runsIntro,
   runsOf,
@@ -154,6 +160,12 @@ export function daysReport({
     [column("day", "Dia", "date"), day => day.date],
     [column("state", "Situação"), day => concludeDay(day, runsOf(day.date, runs)).seal],
     [minutes("measured_min", "Medição"), day => clean(day.onMinutes)],
+    // an empty cell and not 0: nothing recorded does not prove that nothing happened
+    [
+      column("kernel_errors", "Erros do kernel", "number", { decimals: 0, empty: "–" }),
+      day => kernelErrors(day).length || null,
+    ],
+    [column("kernel_records", "Registros do kernel", "number", DATA), day => recordsOf(kernelErrors(day)) || null],
     [
       column("heaviest", "O que mais pesou", "text", { empty: "sem leitura" }),
       day => {
@@ -339,6 +351,26 @@ function usagesTable(day: Day): Table {
     rows,
   };
 }
+function errorsSection(id: string, title: string, errors: KernelError[], notes: string[]): Section[] {
+  if (!errors.length) return [];
+  return [
+    {
+      title,
+      table: {
+        id,
+        name: title,
+        columns: [
+          instant("first", "Primeira vez"),
+          instant("last", "Última vez"),
+          column("count", "Registros", "number", { decimals: 0 }),
+          column("text", "Texto do primeiro registro"),
+        ],
+        rows: errors.map(({ first, last, count, text }) => [first, last, count, text]),
+      },
+      notes,
+    },
+  ];
+}
 export function dayReport({
   state,
   sensors,
@@ -419,7 +451,11 @@ export function dayReport({
         sensors,
       ),
     );
-  sections.push(...openQuestions(questions));
+  sections.push(
+    ...errorsSection("kernel_errors", "Erros do kernel", kernelErrors(day), [KERNEL_NOTE, REPEATS_NOTE]),
+    ...errorsSection("corrected_pcie_errors", "Avisos PCIe corrigidos", correctedErrors(day), [CORRECTED_NOTE]),
+    ...openQuestions(questions),
+  );
   if (rows.length)
     sections.push({
       title: "Leituras",

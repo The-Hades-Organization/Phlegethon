@@ -19,6 +19,7 @@ import {
   MemoryStick,
   Moon,
   OctagonAlert,
+  SquareTerminal,
   Table2,
   TrendingDown,
   TrendingUp,
@@ -51,6 +52,7 @@ const TONE_ICON: Record<Tone, LucideIcon> = {
   limit: OctagonAlert,
   failure: X,
   outage: ZapOff,
+  kernel: SquareTerminal,
   doubt: CircleQuestionMark,
   progress: LoaderCircle,
 };

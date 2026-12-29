@@ -69,6 +69,8 @@ fn the_week_is_plausible_and_says_it_is_simulated() {
     assert_eq!(get("select count(*) from gpu_limit join boot on n=boot"), get("select count(*) from boot"));
     assert_eq!(get("select count(*) from boot where ending='abrupt'"), 2);
     assert_eq!(get("select count(*) from boot where id not like 'simulated-%'"), 0);
+    assert!(get("select count(*) from event where kind='kernel'") > 0);
+    assert_eq!(get("select count(*) from event where detail not like '%simulated%'"), 0);
     assert_eq!(get("select count(*) from minute where boot not in (select n from boot)"), 0);
     assert_eq!(
         get("select count(*) from v_minute where cpu_c not between 20 and 95 or gpu_c not between 20 and 90"),

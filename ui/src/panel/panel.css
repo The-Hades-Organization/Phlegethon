@@ -791,7 +791,7 @@ th .pn-usage-block {
   background: var(--bad-strong);
   color: var(--bad);
 }
-.pn-mark[data-tone="high"] {
+.pn-mark:is([data-tone="high"], [data-tone="kernel"]) {
   background: var(--unsure-strong);
   color: var(--unsure);
 }
@@ -959,6 +959,14 @@ th .pn-usage-block {
 .pn-days tbody th > * + * {
   margin-left: 0.625rem;
 }
+/* a second seal goes below: beside the first it would take the width of the timeline */
+.pn-days tbody th > .pn-also {
+  display: block;
+  margin: 0.375rem 0 0;
+}
+.pn-days .pn-also:empty {
+  display: none;
+}
 .pn-days td[data-num] {
   font-size: var(--t-body);
   font-weight: 500;
@@ -1067,6 +1075,21 @@ a.pn-open-day {
     linear-gradient(to right, var(--grid) 1px, transparent 1px) 0 0 / 25% 100%,
     var(--band);
   box-shadow: inset -1px 0 var(--grid);
+}
+.pn-track-kernel {
+  position: relative;
+  display: block;
+  height: 0.625rem;
+  border-radius: 2px;
+  background: var(--band);
+}
+.pn-track-kernel > span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 3px;
+  border-radius: 1px;
+  background: var(--unsure);
 }
 .pn-track-apps {
   position: relative;
@@ -1193,6 +1216,10 @@ a.pn-open-day {
   height: 0.375rem;
   background: var(--usage-light);
 }
+.pn-legend .pn-l-kernel {
+  width: 3px;
+  background: var(--unsure);
+}
 .pn-legend .pn-l-measured {
   height: 0.25rem;
   background: var(--base);
@@ -1285,6 +1312,27 @@ button.pn-band:hover {
   min-width: 0;
   display: grid;
   gap: 0.25rem;
+}
+.pn-text[data-raw] {
+  font-family: ui-monospace, monospace;
+  font-size: var(--t-data);
+  overflow-wrap: anywhere;
+}
+.pn-corrected {
+  margin-top: 0.75rem;
+  font-size: var(--t-data);
+}
+.pn-corrected summary {
+  cursor: pointer;
+  padding-block: 0.375rem;
+  color: var(--muted-foreground);
+}
+.pn-corrected ul {
+  margin-top: 0.75rem;
+}
+.pn-corrected li {
+  padding-block: 0.5rem;
+  border-top: 1px solid var(--border);
 }
 button.pn-phrase {
   cursor: pointer;
@@ -1959,7 +2007,13 @@ button.pn-phrase[aria-pressed="true"] {
   .pn-days tbody th {
     grid-column: 1 / -1;
     display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem 0.625rem;
+    padding-right: 1.5rem;
     align-items: center;
+  }
+  .pn-days tbody th > :is(* + *, .pn-also) {
+    margin: 0;
   }
   .pn-days .lin {
     grid-column: 1 / -1;

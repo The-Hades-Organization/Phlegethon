@@ -54,7 +54,7 @@ function DemoNotice({ days, realUrl }: { days: Day[]; realUrl: string }) {
           .
         </b>{" "}
         <span className="lg">
-          As leituras, os usos e os testes foram inventados para demonstrar o painel.{" "}
+          As leituras, os usos, os testes e os erros foram inventados para demonstrar o painel.{" "}
         </span>
         Nada foi medido na sua máquina.
       </p>
