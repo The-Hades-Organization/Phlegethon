@@ -1,6 +1,9 @@
 //! Everything that is written to `history.db`.
 use crate::focus::{Tracker, category};
-use phlegethon_core::db::{self, COLUMNS, PEAKS};
+use phlegethon_core::{
+    db::{self, COLUMNS, CONDITIONS, PEAKS},
+    power::PowerSource,
+};
 use phlegethon_sensors::Reading;
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use std::{
@@ -11,12 +14,18 @@ use std::{
 /// About one hour at one sample every 5 s, for when the database cannot be written.
 const QUEUE: usize = 720;
 const DAY: i64 = 86400;
+/// The limit at the reading with the most power of the minute: any other would judge the peak by a limit of another
+/// moment. If that one was not read, it stays unknown.
+const GPU_LIMIT: &str = "(select p.gpu_limit_w from sample p where p.ts>=s.ts/60*60 and p.ts<s.ts/60*60+60
+                          order by p.gpu_w desc, p.gpu_limit_w desc limit 1)";
 
-/// One row of `sample`, with the values in the order of `COLUMNS`.
+const VALUES: usize = COLUMNS.len() + CONDITIONS.len();
+
+/// One row of `sample`, with the values in the order of `COLUMNS` and then `CONDITIONS`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
     ts: i64,
-    values: [Option<i64>; COLUMNS.len()],
+    values: [Option<i64>; VALUES],
 }
 
 impl Sample {
@@ -40,6 +49,8 @@ impl Sample {
             r.ssd_written_kbs,
             r.ram_mb,
             r.swap_mb,
+            tenths(g.and_then(|g| g.power_limit_w)),
+            r.power_source.map(PowerSource::code),
         ];
         Self { ts, values }
     }
@@ -84,7 +95,7 @@ impl Store {
     pub fn flush(&mut self, now: i64, focus: &mut Tracker) -> rusqlite::Result<()> {
         let tx = self.db.transaction()?;
         {
-            let marks = ",?".repeat(COLUMNS.len());
+            let marks = ",?".repeat(VALUES);
             let mut insert = tx.prepare_cached(&format!("insert or ignore into sample values(?,?{marks})"))?;
             for s in &self.queue {
                 insert.execute(params_from_iter([Some(s.ts), Some(self.boot)].into_iter().chain(s.values)))?;
@@ -126,6 +137,12 @@ impl Store {
             _ => format!("cast(round(avg({c})) as integer)"),
         });
         let peaks = PEAKS.map(|c| format!("max({c})"));
+        // A minute has a source only if all of its samples do.
+        let power_source = format!(
+            "case when min(power_source)<>max(power_source) then {}
+                  when count(power_source)=count(*) then min(power_source) end",
+            PowerSource::CHANGED
+        );
         let end = now.div_euclid(60) * 60;
         let tx = self.db.transaction()?;
         let last = |tx: &Connection| {
@@ -133,8 +150,8 @@ impl Store {
         };
         tx.execute(
             &format!(
-                "insert or replace into minute select ts/60*60, max(boot), count(*), {}, {}
-                 from sample where ts>=? and ts<? group by ts/60",
+                "insert or replace into minute select ts/60*60, max(boot), count(*), {}, {}, {GPU_LIMIT}, {power_source}
+                 from sample s where ts>=? and ts<? group by ts/60",
                 averages.join(","),
                 peaks.join(",")
             ),
@@ -152,17 +169,6 @@ impl Store {
         let mut rows = vacuum.query([])?;
         while rows.next()?.is_some() {}
         Ok(())
-    }
-
-    /// Power limit of the GPU in this boot. Without a card that reports one, the boot has no row.
-    pub fn gpu_limit(&mut self, watts: f64) -> rusqlite::Result<()> {
-        self.db
-            .execute(
-                "insert into gpu_limit values(?,?) on conflict(boot) do update set w=excluded.w
-                 where w is not excluded.w",
-                (self.boot, watts),
-            )
-            .map(|_| ())
     }
 
     pub fn names(&mut self, names: &[(String, String)]) -> rusqlite::Result<()> {

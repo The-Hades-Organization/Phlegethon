@@ -1,15 +1,25 @@
 import { describe, expect, test } from "bun:test";
-import type { Comparison, Day, DayChange, KernelError, Metric, Run, Sample } from "@/lib/api";
-import { temperatureFrame } from "../frames";
+import type { Comparison, Day, DayChange, KernelError, Metric, Power, PowerSource, Run, Sample } from "@/lib/api";
+import { gpuPowerFrame, temperatureFrame } from "../frames";
 import type { State } from "../state";
 import {
   conclude,
   concludeDay,
   dayPhrases,
+  dayPower,
   kernelPhrases,
+  otherPower,
+  peakLines,
   peaksBox,
+  periodWatts,
+  powerMismatch,
+  previousWith,
+  runBefore,
   runPhrases,
+  seriesPower,
   summarizePeriod,
+  summarizeRun,
+  wattsOf,
 } from "../rules";
 import { type Sensor, signed } from "../text";
 import {
@@ -58,7 +68,9 @@ const day = (date: string, app: string, gpu: Metric | null = m(50)): Day => ({
     gpuUse: null,
     ram: m(2048, 3000),
   },
-  idle: { minutes: 10, outdoor: null, cpu: 40, gpu: null, ssd: 35 },
+  gpuPower: { w: 105, limit: 170, over: null },
+  power: null,
+  idle: { minutes: 10, outdoor: null, cpu: 40, gpu: null, ssd: 35, comparable: [null] },
   minutesAbove: { cpu80: 1, gpu80: 0, ssd70: 0, ssd83: 0 },
   weather: null,
   outages: [],
@@ -73,6 +85,7 @@ const day = (date: string, app: string, gpu: Metric | null = m(50)): Day => ({
       detection: "focus",
       focused: null,
       background: null,
+      comparable: [null],
       outdoor: 25,
       intervals: [{ start: `${date} 09:00:00`, end: `${date} 10:00:00` }],
       focusIntervals: [],
@@ -95,6 +108,7 @@ const items: DayChange[] = [
     adjusted: -4.1,
     verdict: "better",
     minutes: [60, 60],
+    power: null,
   },
   {
     kind: "app",
@@ -106,6 +120,7 @@ const items: DayChange[] = [
     adjusted: null,
     verdict: "same",
     minutes: [60, 60],
+    power: null,
   },
 ];
 const ALL: Sensor[] = ["cpu", "gpu", "ssd"];
@@ -240,6 +255,35 @@ describe("model", () => {
     expect(x(91).text).toContain("passou 1");
     expect(x(null).text).toBe("");
   });
+  test("the GPU power goes against the limit of its own moment", () => {
+    const watts = (power: Day["gpuPower"]) =>
+      peakLines(peaksBox("", ["gpu"], { cpu: null, gpu: null, ssd: null, ...wattsOf(power) }))[1];
+    const fine = watts({ w: 90, limit: 95, over: null });
+    expect([fine.over, fine.text]).toEqual([false, "faltaram 5\u00a0W para o limite de\u00a095"]);
+    const unknown = watts({ w: 300, limit: null, over: null });
+    expect([unknown.over, unknown.text]).toEqual([false, ""]);
+    const elsewhere = watts({ w: 90, limit: 95, over: { w: 45, limit: 35, count: 2 } });
+    expect(elsewhere.over).toBe(true);
+    expect(elsewhere.text).toContain("passou 10\u00a0W do limite de\u00a035\u00a0W em outro momento");
+    // The peak of the period keeps the limit of its own day, whatever the last one had.
+    const battery = { ...B, gpuPower: { w: 34, limit: 35, over: null } };
+    expect(periodWatts([{ ...A, gpuPower: { w: 90, limit: 95, over: null } }, battery])).toEqual({
+      v: 90,
+      limit: 95,
+      over: null,
+      when: "em 02/01",
+    });
+  });
+  test("the GPU limit is a line when steady, a curve when it moved, and nothing when unknown", () => {
+    const frame = (...limits: (number | null)[]) =>
+      gpuPowerFrame(limits.map(gpuLimitW => ({ t: 0, gpuW: 30, gpuLimitW })));
+    expect(frame(170, 170).limits).toEqual([{ y: 170, name: "Limite de consumo da GPU" }]);
+    expect(frame(170, 170).series).toHaveLength(1);
+    expect(frame(95, 35).series[1].key).toBe("gpuLimitW");
+    expect(frame(null, 35).limits).toBeUndefined();
+    expect(frame(null, 35).series).toHaveLength(2);
+    expect(frame(null, null).series).toHaveLength(1);
+  });
   test("the time of the report has its offset", () =>
     expect(isoNow().generated).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/));
 });
@@ -275,6 +319,8 @@ const samples: Sample[] = Array.from({ length: 60 }, (_, t) => ({
   ramMb: 3900,
   ssdReadKbs: null,
   ssdWrittenKbs: 0,
+  gpuLimitW: null,
+  power: null,
 }));
 const run = (id: string, status: Run["status"] = "done"): Run => ({
   id,
@@ -287,6 +333,8 @@ const run = (id: string, status: Run["status"] = "done"): Run => ({
   lastPhase: "cpu",
   weather: null,
   peaks: { cpu: 70, gpu: null, ssd: 35, gpuW: null },
+  gpuPower: null,
+  power: null,
   phases: ["idle", "cpu"].map(phase => ({
     phase,
     n: 30,
@@ -310,6 +358,7 @@ const comp: Comparison = {
   from: "a",
   to: "b",
   outdoor: null,
+  samePower: true,
   phases: [
     {
       phase: "cpu",
@@ -536,5 +585,119 @@ describe("kernel errors", () => {
       ["1", "2"],
       ["", ""],
     ]);
+  });
+});
+describe("power source", () => {
+  const minutes = { ac: 0, battery: 0, none: 0, changed: 0, unknown: 0 };
+  const on = (date: string, ...sources: PowerSource[]): Day => {
+    const d = day(date, "editor");
+    d.power = { ...minutes, ...Object.fromEntries(sources.map(source => [source, 60])) };
+    d.usages[0].comparable = d.idle!.comparable = sources;
+    return d;
+  };
+  const tested = (id: string, power: Power | null) => ({ ...run(id), power });
+  test("a desktop has nothing to show and loses no pair", () => {
+    expect(dayPower(B)).toBeNull();
+    expect(previousWith(days, B, "editor")).toBe(A);
+    expect(seriesPower(days, "editor")).toBeNull();
+    expect(powerMismatch(tested("a", null), tested("b", null))).toBeNull();
+    expect(JSON.stringify(toObject(listOf())).includes("Fonte de energia")).toBe(false);
+  });
+  test("a day finds the last one on the same source", () => {
+    const [first, second, third] = [
+      on("2026-01-01", "battery"),
+      on("2026-01-02", "ac"),
+      on("2026-01-03", "battery"),
+    ];
+    const all = [first, second, third];
+    expect(previousWith(all, third, "editor")).toBe(first);
+    expect(previousWith(all, second, "editor")).toBeNull();
+    expect(otherPower(all, second, "editor")).toBe(true);
+    expect(otherPower(all, third, "editor")).toBe(false);
+    expect(seriesPower(all, "editor")).toContain("não têm todos a mesma fonte");
+    // A day from before the source was recorded pairs with nothing.
+    expect(previousWith([on("2026-01-01"), third], third, "editor")).toBeNull();
+  });
+  test("the page of the day says how long it was on each one", () => {
+    const both = on("2026-01-03", "ac", "battery");
+    expect(dayPower(both)).toBe(
+      "Fonte de energia: 1\u00a0h na tomada e 1\u00a0h na bateria. As médias do dia juntam as duas.",
+    );
+    const old = { ...both, power: { ...minutes, unknown: 30 } };
+    expect(dayPower(old)).toBe("Fonte de energia: 30\u00a0min sem registro da fonte.");
+  });
+  test("tests on different sources get the reason instead of a verdict", () => {
+    const [ac, battery, changed, unknown] = (["ac", "battery", "changed", "unknown"] as const).map((power, i) =>
+      tested(`2026010${i + 1}-100000`, power),
+    );
+    const none: Comparison = { from: "a", to: "b", outdoor: null, samePower: false, phases: [] };
+    expect(summarizeRun(battery, ac, none, ALL, "")).toContain("rodou na tomada e o de");
+    expect(powerMismatch(changed, changed)).toContain("mudou durante");
+    expect(powerMismatch(unknown, unknown)).toContain("Não há registro");
+    expect(powerMismatch(tested("x", null), ac)).toContain("Não há registro");
+    expect(powerMismatch(ac, ac)).toBeNull();
+    expect(runBefore([ac, battery, changed], tested("z", "ac"))).toBe(ac);
+    expect(runBefore([battery], tested("z", "ac"))).toBe(battery);
+    expect([conclude(ac).tone, conclude(changed).tone]).toEqual(["ok", "doubt"]);
+    expect(conclude(battery).title).toContain("Isso vale na bateria");
+    // A machine that went down did, whatever fed it.
+    expect(conclude({ ...changed, status: "no-end" }).tone).toBe("outage");
+    const { open } = runPhrases(battery, ac, none, samples, [ac, battery]);
+    expect(open.some(phrase => phrase.id === "other-power")).toBe(true);
+    expect(open.some(phrase => phrase.id === "few")).toBe(false);
+  });
+  test("the reports carry the source of each test and of each reading", () => {
+    const report = runsReport({
+      state: stateOf(),
+      shown: [tested("a", "ac"), tested("b", "battery")],
+      sensors: ["cpu"],
+      charted: "cpu",
+      seriesTitle: "CPU",
+      from: "2026-01-01",
+      to: "2026-01-03",
+      previous: r => (r.id === "b" ? tested("a", "ac") : null),
+      comparisonTo: () => ({ from: "a", to: "b", outdoor: null, samePower: false, phases: [] }),
+      ...words,
+    });
+    const [last] = read(toCsv(report));
+    expect(last["Fonte de energia"]).toBe("Na bateria");
+    expect(last["Em relação ao anterior"]).toBe("sem a mesma fonte de energia para comparar");
+  });
+  test("a day with kernel errors and two sources has both in the same report", () => {
+    const day = on("2026-01-03", "ac", "battery");
+    day.kernelErrors = [
+      {
+        text: "Oops: 0002",
+        count: 1,
+        varies: false,
+        corrected: false,
+        first: "2026-01-03 09:10:05",
+        last: "2026-01-03 09:10:05",
+        intervals: [{ start: "2026-01-03 09:10:05", end: "2026-01-03 09:10:05" }],
+      },
+    ];
+    const [row] = read(toCsv(listOf(stateOf(), ALL, [day])));
+    expect(row["Erros do kernel"]).toBe("1");
+    expect(row["Fonte de energia"]).toContain("na tomada e");
+    const report = dayReport({
+      state: stateOf(),
+      day,
+      days: [day],
+      runs: [],
+      sensors: ALL,
+      frames: [temperatureFrame(ALL)],
+      rows: [{ t: 540, cpu: 50, gpu: null, ssd: 35, power: 2 }],
+      x: [540, 600],
+      pairs: [],
+      apart: ["editor"],
+      phrases: dayPhrases(day, []),
+      questions: [],
+      seal: "",
+      ...words,
+      box,
+    });
+    expect(tablesOf(report).some(t => t.id === "kernel_errors")).toBe(true);
+    expect(report.sections.map(s => s.title)).toContain("Sem a mesma fonte de energia, fora da comparação");
+    expect(read(toCsv(report))[0]["Fonte de energia"]).toBe("Na bateria");
   });
 });

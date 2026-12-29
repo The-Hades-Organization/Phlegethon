@@ -738,6 +738,7 @@ name = "phlegethon-sensors"
 version = "0.1.0"
 dependencies = [
  "libloading",
+ "phlegethon-core",
  "tempfile",
 ]
 
@@ -749,6 +750,7 @@ dependencies = [
  "axum",
  "jiff",
  "phlegethon-core",
+ "phlegethon-sensors",
  "regex",
  "rusqlite",
  "rust-embed",

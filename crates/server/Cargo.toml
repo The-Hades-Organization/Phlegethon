@@ -10,6 +10,7 @@ description = "Local API and embedded panel"
 
 [dependencies]
 phlegethon-core.workspace = true
+phlegethon-sensors.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 jiff.workspace = true

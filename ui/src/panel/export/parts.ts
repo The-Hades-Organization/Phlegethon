@@ -2,12 +2,11 @@
 import type { Change, Day, Run } from "@/lib/api";
 import { dayNumber, limitLines, type Range, valueRange } from "../axes";
 import { AIR, type ChartRow, columnsOf, type Frame, rangeOf, type Series, temperatures } from "../frames";
-import { averages, outdoorChange, peakLines, type PeaksBox, type Phrase } from "../rules";
+import { averages, outdoorChange, peakLines, type PeaksBox, type Phrase, seriesPower } from "../rules";
 import type { State } from "../state";
 import {
   AIR_SOURCE,
   ddmmaaaa,
-  GPU_W_LIMIT,
   LIMIT,
   NAME,
   NB,
@@ -104,10 +103,11 @@ export const reportPeaks = (box: PeaksBox): NonNullable<Report["peaks"]> => ({
     text: text.replace(`de${NB}`, "de "),
   })),
 });
-export const limits = (sensors: Sensor[]): Report["limits"] => [
+/** The GPU limit is the one in force at the peak that the report shows. Without a peak there is none to tell. */
+export const limits = (sensors: Sensor[], box?: PeaksBox | null): Report["limits"] => [
   ...sensors.map(sensor => ({ sensor, value: LIMIT[sensor], unit: "°C" })),
-  ...(sensors.includes("gpu") && GPU_W_LIMIT != null
-    ? [{ sensor: "gpu", value: GPU_W_LIMIT, unit: "W" }]
+  ...(sensors.includes("gpu") && box?.watts.limit != null
+    ? [{ sensor: "gpu", value: box.watts.limit, unit: "W" }]
     : []),
 ];
 
@@ -243,6 +243,10 @@ export function usageSection(
   });
   if (!points.length)
     return { title, phrases: [{ text: "Nenhum dia do período tem 5 minutos medidos deste uso." }] };
+  const otherPower = seriesPower(
+    days.filter(({ date }) => date >= from && date <= to),
+    usage,
+  );
   const x: Range = [dayNumber(from) - 0.35, dayNumber(to) + 0.35];
   return {
     title,
@@ -257,7 +261,10 @@ export function usageSection(
       ],
       rows: points.map(p => [p.date, ...sensors.map(sensor => p[sensor]), p.outdoor, p.minutes]),
     },
-    notes: [`Média de cada dia neste uso${game ? ", só nos minutos jogando" : ""}.`],
+    notes: [
+      `Média de cada dia neste uso${game ? ", só nos minutos jogando" : ""}.`,
+      ...(otherPower ? [otherPower] : []),
+    ],
     charts:
       points.length > 1 ? [datesChart(title, "usage_by_day", points, sensors, x, { gap: 1.5, marks })] : [],
   };

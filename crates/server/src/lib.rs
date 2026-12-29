@@ -4,6 +4,7 @@ mod days;
 mod http;
 mod judge;
 mod launcher;
+mod power;
 mod runs;
 mod weather;
 
@@ -16,7 +17,10 @@ use phlegethon_core::{
     config::{Config, Limits},
     paths::DataDir,
 };
-use std::sync::{Arc, Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 use weather::Weather;
 
 #[derive(Clone, Copy, Debug)]
@@ -47,6 +51,8 @@ pub struct App {
     pub(crate) launcher: Box<dyn Launcher>,
     /// Two clicks must not start two tests while systemd is still answering the first.
     pub(crate) starting: Mutex<()>,
+    /// `/sys`, except in tests.
+    pub(crate) sys: PathBuf,
 }
 
 impl App {
@@ -75,6 +81,7 @@ impl App {
             allow_test,
             launcher,
             starting: Mutex::new(()),
+            sys: "/sys".into(),
         }))
     }
 }

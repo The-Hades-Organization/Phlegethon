@@ -38,6 +38,7 @@ import {
   Missing,
   outdoorValue,
   PeakValue,
+  PowerMark,
   PhaseLegend,
   Retry,
   Seal,
@@ -57,12 +58,17 @@ import {
   phaseIn,
   phaseLine,
   phasesLeft,
+  NO_SAME_POWER,
   phaseSpans,
+  powerMismatch,
+  runBefore,
   RUNS_NOTE,
   runPhrases,
   runsIntro,
+  runsPower,
   summarizeRun,
   summarizeRuns,
+  wattsOf,
 } from "./rules";
 import { Arrive, Opening, OpenQuestions, Page, Phrases, Shine } from "./shared";
 import { useNav, useRequest, useRequests } from "./state";
@@ -99,7 +105,7 @@ export function RunTable({ runs, days, plan, action }: Shell & { action: ReactNo
   const [from, to] = periodRange(state.period, reference, finished[0] ? dateOf(finished[0]) : reference);
   const shown = finished.filter(run => dateOf(run) >= from && dateOf(run) <= to);
   const sensors = sensorsOf(state.sensor);
-  const previous = (run: Run) => finished[finished.indexOf(run) - 1] ?? null;
+  const previous = (run: Run) => runBefore(finished.slice(0, finished.indexOf(run)), run);
   const read = useRequests<Comparison>(
     shown.slice(-COMPARED).flatMap(run => {
       const before = previous(run);
@@ -131,13 +137,16 @@ export function RunTable({ runs, days, plan, action }: Shell & { action: ReactNo
     const comparison = before && comparisonTo(before, last);
     let change = "";
     if (!before) change = " É o primeiro teste, então ainda não há com o que comparar.";
-    else if (comparison) change = ` ${summarizeRun(before, comparison, sensors, phase)}`;
+    else if (comparison) change = ` ${summarizeRun(last, before, comparison, sensors, phase)}`;
     support.push(`O último foi em ${when(last)}: ${conclude(last).seal.toLowerCase()}.${change}`);
   }
   let reason = null;
   if (!last) reason = title;
   else if (
-    shown.slice(-COMPARED).some(run => previous(run) && comparisonTo(previous(run), run) === undefined)
+    shown.slice(-COMPARED).some(run => {
+      const before = previous(run);
+      return before && comparisonTo(before, run) === undefined;
+    })
   )
     reason = "Ainda comparando os testes. Tente de novo em instantes.";
   const charted = phase || "cpu+gpu";
@@ -180,7 +189,7 @@ export function RunTable({ runs, days, plan, action }: Shell & { action: ReactNo
       {last && (
         <Page>
           <Section title="Todos os testes" aside={<Simulated />}>
-            <p className="pn-support">{runsIntro(phase)}</p>
+            <p className="pn-support">{runsIntro(phase, shown.some(run => run.power))}</p>
             <table className="pn-days pn-run-table">
               <thead>
                 <tr>
@@ -208,6 +217,7 @@ export function RunTable({ runs, days, plan, action }: Shell & { action: ReactNo
                   const summary = phaseIn(run, phase);
                   let change = <Missing>nada para comparar</Missing>;
                   if (!before) change = <Missing>primeiro teste</Missing>;
+                  else if (powerMismatch(before, run)) change = <Missing>{NO_SAME_POWER}</Missing>;
                   else if (comparison === undefined) change = <Missing>comparando…</Missing>;
                   else if (changes.length)
                     change = (
@@ -227,6 +237,7 @@ export function RunTable({ runs, days, plan, action }: Shell & { action: ReactNo
                           {when(run)}
                         </button>
                         <Seal tone={conclusion.tone}>{conclusion.seal}</Seal>
+                        <PowerMark power={run.power} />
                       </th>
                       <td data-label="Duração">{secondsText(run.duration)}</td>
                       {sensors.map(sensor => (
@@ -261,7 +272,7 @@ export function RunTable({ runs, days, plan, action }: Shell & { action: ReactNo
             )}
             <PhaseSeries runs={shown} phase={charted} sensors={sensors} />
             <p className="pn-note">
-              {RUNS_NOTE} O ar de fora é {AIR_SOURCE}, não é a temperatura do quarto.
+              {RUNS_NOTE} {runsPower(shown)} O ar de fora é {AIR_SOURCE}, não é a temperatura do quarto.
             </p>
           </Section>
         </Page>
@@ -346,7 +357,7 @@ function Curve({
   const top =
     sensor && data.reduce<Sample | null>((a, b) => ((b[sensor] ?? -1) > (a?.[sensor] ?? -1) ? b : a), null);
   const temperature = temperatureFrame(sensors);
-  const power = gpuPowerFrame();
+  const power = gpuPowerFrame(samples);
   return (
     <ChartOrTable
       key={highlight ? "highlighted" : "plain"}
@@ -383,6 +394,7 @@ function Curve({
             <figure className="pn-frame" data-focus={highlight?.power || undefined}>
               <figcaption>
                 <h3>{power.title}</h3>
+                {power.series.length > 1 && <Legend series={power.series} />}
               </figcaption>
               <Chart
                 data={data}
@@ -447,7 +459,7 @@ export function RunResult({ runs, days, plan, run }: Shell & { run: Run }) {
   const finished = finishedOf(runs);
   const sensors = sensorsOf(state.sensor);
   const earlier = finished.filter(other => other.id < run.id);
-  const base = earlier.find(other => other.id === state.withRun) ?? earlier.at(-1) ?? null;
+  const base = earlier.find(other => other.id === state.withRun) ?? runBefore(earlier, run);
   const conclusion = conclude(run);
   const [selected, select] = useState("");
   const detail = useRequest<RunDetail>(`/api/run?id=${run.id}`);
@@ -468,9 +480,9 @@ export function RunResult({ runs, days, plan, run }: Shell & { run: Run }) {
   const phases = plan.filter(([id]) => !phase || id === phase);
   const { title } = conclusion;
   const support = [
-    compared.error ? "Não deu para comparar agora." : summarizeRun(base, comparison, sensors, phase),
+    compared.error ? "Não deu para comparar agora." : summarizeRun(run, base, comparison, sensors, phase),
   ];
-  const box = peaksBox("Máximas do teste", sensors, run.peaks);
+  const box = peaksBox("Máximas do teste", sensors, { ...run.peaks, ...wattsOf(run.gpuPower) });
   let reason = null;
   if (!samples)
     reason = detail.error
@@ -526,6 +538,7 @@ export function RunResult({ runs, days, plan, run }: Shell & { run: Run }) {
             </Button>
             <b>{when(run)}</b>
             <Seal tone={conclusion.tone}>{conclusion.seal}</Seal>
+            <PowerMark power={run.power} />
             <Button variant="outline" onClick={() => open({ replay: "1" })}>
               <History aria-hidden />
               Rever o teste
@@ -631,7 +644,7 @@ export function Progressing({
     ),
   ];
   const temperature = temperatureFrame(sensors);
-  const power = gpuPowerFrame();
+  const power = gpuPowerFrame(samples);
   const readings: [string, number | null | undefined, string][] = [
     ["Uso da GPU", last?.gpuUse, "%"],
     ["Consumo da GPU", last?.gpuW, "W"],
@@ -719,6 +732,7 @@ export function Progressing({
           <figure className="pn-frame">
             <figcaption>
               <h3>{power.title}</h3>
+              {power.series.length > 1 && <Legend series={power.series} />}
             </figcaption>
             <Chart
               data={data}

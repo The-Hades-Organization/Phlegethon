@@ -10,9 +10,10 @@ mod weather;
 use jiff::{civil::date, tz::TimeZone};
 use load_test::LoadTest;
 use phlegethon_core::{
-    db::{self, COLUMNS, PEAKS, TENTHS},
+    db::{self, COLUMNS, CONDITIONS, PEAKS, TENTHS},
     legacy,
     paths::DataDir,
+    power::PowerSource,
 };
 use random::Random;
 use rusqlite::{Connection, params_from_iter};
@@ -20,6 +21,9 @@ use std::{fs, io, path::Path};
 
 const SEED: u64 = 7;
 const README: &str = "Dados SIMULADOS para demonstrar o painel. Não são medições desta máquina.\n";
+
+/// Power limit of the simulated card, in W.
+const GPU_LIMIT: i64 = 170;
 
 const LOAD_TESTS: [LoadTest; 4] = [
     // The machine goes down in the middle of this one.
@@ -87,7 +91,6 @@ fn generate_in(demo: &DataDir, tz: &TimeZone) -> anyhow::Result<()> {
     for (day, hour, minute, second, text) in KERNEL_ERRORS {
         tx.execute("insert into event values(?,'kernel',?)", (timestamp(day, hour, minute, second, tz)?, text))?;
     }
-    tx.execute("insert into gpu_limit select n, 170 from boot", [])?;
     tx.commit()?;
     Ok(())
 }
@@ -128,15 +131,17 @@ impl Week<'_> {
         let stored = |(column, v): (&&str, f64)| if TENTHS.contains(column) { v * 10.0 } else { v }.round() as i64;
         let values = COLUMNS.iter().zip(averages).chain(PEAKS.iter().zip(peaks)).map(stored);
         let marks = ",?".repeat(COLUMNS.len() + PEAKS.len());
+        // The simulated machine is a desktop.
+        let (limit, source) = (GPU_LIMIT * 10, PowerSource::NotApplicable.code());
         self.db
-            .prepare_cached(&format!("insert or replace into minute values(?,?,?{marks})"))?
+            .prepare_cached(&format!("insert or replace into minute values(?,?,?{marks},{limit},{source})"))?
             .execute(params_from_iter([ts, self.boots, n].into_iter().chain(values)))?;
         Ok(())
     }
 
     /// The last ten minutes again as raw samples every 5 s, for the "now" view.
     fn recent_samples(&self) -> rusqlite::Result<()> {
-        let columns = COLUMNS.join(",");
+        let columns = [&COLUMNS[..], &CONDITIONS].concat().join(",");
         self.db.execute(
             &format!(
                 "with recursive k(s) as (select 0 union all select s+5 from k where s<55)

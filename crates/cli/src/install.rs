@@ -1,7 +1,7 @@
 //! Per-user install: no root, nothing outside the home. Running it again updates the files.
 use anyhow::{Context, Result, bail};
 use phlegethon_core::{
-    legacy,
+    db, legacy,
     lock::TestLock,
     paths::{self, DataDir},
 };
@@ -40,21 +40,28 @@ pub fn run() -> Result<()> {
         replace(&file, text.as_bytes(), 0o644)?;
     }
     start_services(&home.join(UNITS), &mut systemctl)?;
-    if legacy::has_demo(&data) {
+    if legacy::has_demo(&data) || outdated(&data.demo()) {
         phlegethon_collector::demo::generate(&data)?;
     }
     println!("Instalado em {}.", binary.display());
     let deadline = Instant::now() + MIGRATION;
-    while legacy::pending(&data) && Instant::now() < deadline {
+    let migrating = || legacy::pending(&data) || outdated(&data);
+    while migrating() && Instant::now() < deadline {
         sleep(Duration::from_millis(100));
     }
-    if legacy::pending(&data) {
+    if migrating() {
         println!("O histórico ainda está sendo convertido. Veja: journalctl --user -u phlegethon-collector");
     } else {
         println!("O coletor já está medindo.");
     }
     println!("Abra pelo menu ou com: phlegethon open");
     Ok(())
+}
+
+/// Whether there is a history in the schema of an earlier version.
+fn outdated(data: &DataDir) -> bool {
+    let file = data.database();
+    file.exists() && db::open_reader(&file).and_then(|db| db::outdated(&db)).unwrap_or(false)
 }
 
 /// Replaces the services of any earlier version. The old collector is gone before the new one starts.

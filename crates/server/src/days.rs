@@ -3,12 +3,13 @@ mod kernel;
 
 use crate::{
     Source,
-    judge::{Change, max, mean, round, tenth},
+    judge::{Change, GpuPower, gpu_power, max, mean, round, tenth},
+    power::{Power, comparable},
 };
 use anyhow::Context;
 use kernel::KernelError;
 use phlegethon_core::{
-    db::{PEAKS, open_reader},
+    db::{self, PEAKS, open_reader},
     legacy, time,
 };
 use rusqlite::{Connection, OptionalExtension, types::ValueRef};
@@ -24,14 +25,20 @@ use std::{
 
 /// The history is still in the format of an earlier version.
 #[derive(Debug)]
-pub struct Migrating;
+pub enum Migrating {
+    Real,
+    Simulated,
+}
 
 impl std::fmt::Display for Migrating {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(
-            "O histórico está sendo convertido para o formato novo e volta em instantes. Se esta mensagem continuar, \
-             rode: systemctl --user restart phlegethon-collector",
-        )
+        f.write_str(match self {
+            Self::Real => {
+                "O histórico está sendo convertido para o formato novo e volta em instantes. Se esta mensagem \
+                 continuar, rode: systemctl --user restart phlegethon-collector"
+            }
+            Self::Simulated => "A semana simulada é de uma versão anterior. Gere de novo com: phlegethon demo",
+        })
     }
 }
 
@@ -61,6 +68,17 @@ pub struct Part {
     pub gpu_w: Option<Metric>,
 }
 
+/// The minutes that may be compared with another day, apart by power source and only with 5 measured minutes or more.
+/// In the API, only the sources: the panel needs them to find the days that make a pair.
+#[derive(Clone, Debug, Default)]
+pub struct Comparable(Vec<(Option<Power>, Part)>);
+
+impl Serialize for Comparable {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(self.0.iter().map(|(power, _)| power))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Interval {
     pub start: String,
@@ -86,6 +104,8 @@ pub struct Usage {
     pub background: Option<Part>,
     #[serde(flatten)]
     pub total: Part,
+    /// For a game, only the minutes in focus: a day with more background time would look cooler than it was.
+    pub comparable: Comparable,
     pub intervals: Vec<Interval>,
     pub focus_intervals: Vec<Interval>,
 }
@@ -111,6 +131,19 @@ pub struct Idle {
     pub cpu: Option<f64>,
     pub gpu: Option<f64>,
     pub ssd: Option<f64>,
+    pub comparable: Comparable,
+}
+
+/// Minutes of the day on each power source.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Powered {
+    pub ac: usize,
+    pub battery: usize,
+    /// Without a battery in place.
+    pub none: usize,
+    /// The source changed within the minute.
+    pub changed: usize,
+    pub unknown: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -138,6 +171,9 @@ pub struct Day {
     pub date: String,
     pub on_minutes: usize,
     pub metrics: Metrics,
+    pub gpu_power: Option<GpuPower>,
+    /// `null` on a machine without a battery.
+    pub power: Option<Powered>,
     pub idle: Option<Idle>,
     pub minutes_above: Above,
     pub weather: Option<Outdoor>,
@@ -159,7 +195,6 @@ const RAM: usize = 7;
 /// Up to this GPU power, a minute may count as idle: 30 W, or a third of the limit of a card that is allowed less than
 /// 90 W. For a card limited to 35 W, 30 W is nearly full load. The collector's threshold for load scales the same way.
 const IDLE_GPU_W: f64 = 30.0;
-const SMALL_CARD_W: f64 = 90.0;
 
 fn idle_gpu_w(limit: Option<f64>) -> f64 {
     limit.filter(|w| *w > 0.0).map_or(IDLE_GPU_W, |w| (w / 3.0).min(IDLE_GPU_W))
@@ -167,10 +202,17 @@ fn idle_gpu_w(limit: Option<f64>) -> f64 {
 
 struct Minute {
     ts: i64,
-    /// Power limit of the GPU in the boot of this minute, if the card reported one.
-    gpu_limit_w: Option<f64>,
     mean: [Option<f64>; PEAKS.len()],
     peak: [Option<f64>; PEAKS.len()],
+    /// Power limit of the GPU at the peak of its power.
+    gpu_limit: Option<f64>,
+    power: Option<Power>,
+}
+
+impl Minute {
+    fn highest(&self, column: usize) -> Option<f64> {
+        self.peak[column].or(self.mean[column])
+    }
 }
 
 /// Closed days in memory, so that `/api/days` does not read a year of minutes every time.
@@ -211,10 +253,13 @@ fn open(source: &Source) -> anyhow::Result<Option<Connection>> {
     let file = source.data.database();
     if !file.exists() {
         // Only the collector writes, so it is also the one that migrates.
-        anyhow::ensure!(source.simulated || !legacy::pending(&source.data), Migrating);
+        anyhow::ensure!(source.simulated || !legacy::pending(&source.data), Migrating::Real);
         return Ok(None);
     }
-    Ok(Some(open_reader(&file).with_context(|| file.display().to_string())?))
+    let db = open_reader(&file).with_context(|| file.display().to_string())?;
+    let outdated = if source.simulated { Migrating::Simulated } else { Migrating::Real };
+    anyhow::ensure!(!db::outdated(&db)?, outdated);
+    Ok(Some(db))
 }
 
 /// The last days with at least one measured minute, oldest first. Jumps from day to day through the primary key.
@@ -247,7 +292,7 @@ fn metric(minutes: &[Minute], selected: &[Index], column: usize) -> Option<Metri
     let mut values: Vec<f64> = selected.iter().filter_map(|&i| minutes[i].mean[column]).collect();
     values.sort_unstable_by(f64::total_cmp);
     let p95 = *values.get(values.len().checked_sub(1)?.min((values.len() as f64 * 0.95) as usize))?;
-    let peak = max(selected.iter().filter_map(|&i| minutes[i].peak[column].or(minutes[i].mean[column])))?;
+    let peak = max(selected.iter().filter_map(|&i| minutes[i].highest(column)))?;
     Some(Metric { mean: mean(values)?, p95: tenth(p95), max: tenth(peak) })
 }
 
@@ -320,20 +365,29 @@ fn touched(s: &Session) -> impl Iterator<Item = (i64, i64)> {
     (start.div_euclid(60) * 60..end).step_by(60).map(move |t| (t, end.min(t + 60) - start.max(t)))
 }
 
+/// Whether the history shows a battery in this machine.
+fn on_battery_machine(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row("select exists(select 1 from minute where power_source>0)", [], |r| r.get(0))
+}
+
 fn load(db: &Connection, (start, end): (i64, i64)) -> rusqlite::Result<Vec<Minute>> {
+    let battery = on_battery_machine(db)?;
     let columns = PEAKS.map(|c| format!("{c},max_{c}")).join(",");
-    db.prepare(&format!(
-        "select ts,w,{columns} from v_minute left join gpu_limit using(boot) where ts>=? and ts<? order by ts"
-    ))?
-    .query_map([start, end], |r| {
-        let mut m =
-            Minute { ts: r.get(0)?, gpu_limit_w: r.get(1)?, mean: Default::default(), peak: Default::default() };
-        for i in 0..PEAKS.len() {
-            (m.mean[i], m.peak[i]) = (r.get(2 + 2 * i)?, r.get(3 + 2 * i)?);
-        }
-        Ok(m)
-    })?
-    .collect()
+    db.prepare(&format!("select ts,gpu_limit_w,power_source,{columns} from v_minute where ts>=? and ts<? order by ts"))?
+        .query_map([start, end], |r| {
+            let mut m = Minute {
+                ts: r.get(0)?,
+                mean: Default::default(),
+                peak: Default::default(),
+                gpu_limit: r.get(1)?,
+                power: Power::from_code(r.get(2)?).on(battery),
+            };
+            for i in 0..PEAKS.len() {
+                (m.mean[i], m.peak[i]) = (r.get(3 + 2 * i)?, r.get(4 + 2 * i)?);
+            }
+            Ok(m)
+        })?
+        .collect()
 }
 
 /// The day, and whether its weather is final.
@@ -430,6 +484,17 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
         gpu_w: metric(&minutes, selected, GPU_W),
     };
     let some_part = |selected: &[Index]| (!selected.is_empty()).then(|| part(selected));
+    let comparable = |selected: &[Index]| {
+        let mut sources: Vec<Option<Power>> = Vec::new();
+        for power in selected.iter().map(|&i| minutes[i].power).filter(|p| comparable(*p)) {
+            if !sources.contains(&power) {
+                sources.push(power);
+            }
+        }
+        let of = |power| selected.iter().copied().filter(|&i| minutes[i].power == power).collect::<Vec<Index>>();
+        let parts = sources.into_iter().map(|power| (power, of(power))).filter(|(_, own)| own.len() >= 5);
+        Comparable(parts.map(|(power, own)| (power, part(&own))).collect())
+    };
     let in_local = |list: &[(i64, i64)]| -> Vec<Interval> {
         list.iter().map(|&(a, z)| Interval { start: local(a), end: local(z) }).collect()
     };
@@ -448,6 +513,7 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
                 focused: some_part(&p.focused.order).filter(|_| game),
                 background: some_part(&behind).filter(|_| game),
                 total: part(&p.minutes.order),
+                comparable: comparable(if game { &p.focused.order } else { &p.minutes.order }),
                 intervals: in_local(&p.intervals),
                 focus_intervals: in_local(if game { &p.focus_intervals } else { &p.intervals }),
             }
@@ -465,7 +531,7 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
             !playing.contains(&m.ts)
                 && m.mean[CPU_USE].is_some_and(|x| x < 10.0)
                 && m.mean[GPU_USE].unwrap_or(0.0) < 15.0
-                && m.mean[GPU_W].unwrap_or(0.0) < idle_gpu_w(m.gpu_limit_w)
+                && m.mean[GPU_W].unwrap_or(0.0) < idle_gpu_w(m.gpu_limit)
         })
         .collect();
     let quiet_mean = |column: usize| mean(quiet.iter().filter_map(|&i| minutes[i].mean[column]));
@@ -485,12 +551,15 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
             gpu_use: whole(GPU_USE),
             ram: whole(RAM),
         },
+        gpu_power: gpu_power(minutes.iter().filter_map(|m| Some((m.highest(GPU_W)?, m.gpu_limit)))),
+        power: powered(&minutes),
         idle: (quiet.len() >= 5).then(|| Idle {
             minutes: quiet.len(),
             outdoor: air(&quiet),
             cpu: quiet_mean(CPU),
             gpu: quiet_mean(GPU),
             ssd: quiet_mean(SSD),
+            comparable: comparable(&quiet),
         }),
         minutes_above: Above {
             cpu80: above(CPU, 80.0),
@@ -511,16 +580,31 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
     Ok(Some((day, settled)))
 }
 
+fn powered(minutes: &[Minute]) -> Option<Powered> {
+    let mut total = Powered::default();
+    for m in minutes {
+        *match m.power? {
+            Power::None => &mut total.none,
+            Power::Ac => &mut total.ac,
+            Power::Battery => &mut total.battery,
+            Power::Changed => &mut total.changed,
+            Power::Unknown => &mut total.unknown,
+        } += 1;
+    }
+    Some(total)
+}
+
 fn stamp(source: &Source, db: &Connection) -> anyhow::Result<String> {
     let content: String = db.query_row(
         "select (select count(*)||','||total(last_seen) from boot where ending='abrupt')
              ||';'||(select count(*)||','||total(ts) from event)
-             ||';'||(select coalesce(group_concat(class||'='||coalesce(name,'')),'') from app)
-             ||';'||(select total(w) from gpu_limit where w<?)",
-        [SMALL_CARD_W],
+             ||';'||(select coalesce(group_concat(class||'='||coalesce(name,'')),'') from app)",
+        [],
         |r| r.get(0),
     )?;
-    Ok(format!("{};{content}", std::fs::metadata(source.data.database())?.ino()))
+    // The first battery ever seen changes what the older days can be compared with.
+    let battery = on_battery_machine(db)?;
+    Ok(format!("{};{battery};{content}", std::fs::metadata(source.data.database())?.ino()))
 }
 
 /// The JSON array of `/api/days`.
@@ -634,11 +718,16 @@ pub fn detail(source: &Source, date: &str) -> anyhow::Result<Option<Detail>> {
     Ok(Some(Detail { start, day, minutes }))
 }
 
-/// Power limit of the GPU in the last boot, as the collector recorded it.
-pub fn gpu_limit(source: &Source) -> anyhow::Result<Option<f64>> {
-    let Some(db) = open(source)? else { return Ok(None) };
-    let sql = "select w from gpu_limit where boot=(select max(n) from boot)";
-    Ok(db.query_row(sql, [], |r| r.get(0)).optional()?.flatten())
+/// Whether this machine is known to have a battery. An error while the history is being converted.
+pub fn has_battery(source: &Source) -> anyhow::Result<bool> {
+    Ok(open(source)?.map(|db| on_battery_machine(&db)).transpose()?.unwrap_or(false))
+}
+
+/// Power limit of the GPU in each minute that the collector saw, by timestamp.
+pub fn gpu_limits(source: &Source, (start, end): (i64, i64)) -> anyhow::Result<HashMap<i64, f64>> {
+    let Some(db) = open(source)? else { return Ok(HashMap::new()) };
+    let sql = "select ts,gpu_limit_w from v_minute where ts>=? and ts<=? and gpu_limit_w is not null";
+    Ok(db.prepare(sql)?.query_map([start, end], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
 }
 
 /// The last raw samples, oldest first. None yet is an empty list: to the panel, `null` is still loading.
@@ -667,60 +756,45 @@ pub struct Item {
     #[serde(flatten)]
     pub change: Change,
     pub minutes: (usize, usize),
+    /// The source of both sides. `null` on a machine without a battery.
+    pub power: Option<Power>,
 }
 
-type Temperatures = [(&'static str, Option<f64>); 3];
-
-struct Side {
-    minutes: usize,
-    air: Option<f64>,
-    values: Temperatures,
-}
-
-impl From<&Idle> for Side {
-    fn from(x: &Idle) -> Self {
-        Self { minutes: x.minutes, air: x.outdoor, values: [("cpu", x.cpu), ("gpu", x.gpu), ("ssd", x.ssd)] }
-    }
-}
-
-impl Side {
-    /// For a game only the minutes in focus: a day with more background time would look cooler than it was.
-    fn of(usage: &Usage) -> Option<Self> {
-        let part = match usage.detection {
-            Detection::Process => usage.focused.as_ref()?,
-            Detection::Focus => &usage.total,
-        };
-        let average = |m: &Option<Metric>| m.as_ref().map(|m| m.mean);
-        let values = [("cpu", average(&part.cpu)), ("gpu", average(&part.gpu)), ("ssd", average(&part.ssd))];
-        (part.measured >= 5).then_some(Self { minutes: part.measured, air: part.outdoor, values })
-    }
-
+impl Comparable {
+    /// Of the sources that both days have, the one with most minutes on the side that has fewer.
     fn compare(&self, after: &Self, kind: &'static str, name: &str, items: &mut Vec<Item>) {
-        let air = self.air.zip(after.air).map(|(a, b)| b - a);
-        for ((sensor, x), (_, y)) in self.values.iter().zip(&after.values) {
+        let pairs = after.0.iter().filter_map(|(power, b)| {
+            let (_, a) = self.0.iter().find(|(other, _)| other == power)?;
+            Some((*power, a, b))
+        });
+        let fewer = |(_, a, b): &(Option<Power>, &Part, &Part)| a.measured.min(b.measured);
+        let Some((power, a, b)) = pairs.reduce(|x, y| if fewer(&y) > fewer(&x) { y } else { x }) else { return };
+        let air = a.outdoor.zip(b.outdoor).map(|(a, b)| b - a);
+        for (sensor, x, y) in [("cpu", &a.cpu, &b.cpu), ("gpu", &a.gpu, &b.gpu), ("ssd", &a.ssd, &b.ssd)] {
             if let (Some(x), Some(y)) = (x, y) {
                 items.push(Item {
                     kind,
                     name: name.into(),
                     sensor,
-                    change: Change::new(*x, *y, air),
-                    minutes: (self.minutes, after.minutes),
+                    change: Change::new(x.mean, y.mean, air),
+                    minutes: (a.measured, b.measured),
+                    power,
                 });
             }
         }
     }
 }
 
-/// Only what is fair: idle with idle, and the same program with itself, at least 5 measured minutes on each day.
+/// Only what is fair: idle with idle, and the same program with itself, at least 5 measured minutes on each day and on
+/// the same power source.
 pub fn compare(a: &Day, b: &Day) -> Vec<Item> {
     let mut items = Vec::new();
     if let (Some(x), Some(y)) = (&a.idle, &b.idle) {
-        Side::from(x).compare(&y.into(), "idle", "Sem uso", &mut items);
+        x.comparable.compare(&y.comparable, "idle", "Sem uso", &mut items);
     }
     for y in &b.usages {
-        let before = a.usages.iter().find(|x| x.app == y.app).and_then(Side::of);
-        if let (Some(before), Some(after)) = (before, Side::of(y)) {
-            before.compare(&after, "app", &y.app, &mut items);
+        if let Some(x) = a.usages.iter().find(|x| x.app == y.app) {
+            x.comparable.compare(&y.comparable, "app", &y.app, &mut items);
         }
     }
     items

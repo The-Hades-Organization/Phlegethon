@@ -9,7 +9,7 @@ import { BackgroundSlot } from "./backgrounds";
 import { AIR, temperatures } from "./frames";
 import { useMotion } from "./motion";
 import { Chart, ChartOrTable, Legend, Mark, outdoorValue, Section, Table, value } from "./pieces";
-import { averages, type Phrase, where } from "./rules";
+import { averages, type Phrase, seriesPower, usagePower, where } from "./rules";
 import { Direction, useAttention, useMedia } from "./state";
 import { addDays, AIR_SOURCE, degrees, NAME, type Sensor, shortDay } from "./text";
 
@@ -187,7 +187,7 @@ export function UsageSeries({
         gpu: point?.gpu ?? null,
         ssd: point?.ssd ?? null,
         outdoor: point?.outdoor ?? null,
-        note: point ? undefined : day ? "sem este uso" : "sem medição",
+        note: point ? usagePower(day!, usage) : day ? "sem este uso" : "sem medição",
       });
     }
     return rows;
@@ -202,10 +202,14 @@ export function UsageSeries({
         {usage === "idle" ? "em repouso" : `${game ? "jogando" : "usando"} este ${game ? "jogo" : "app"}`}.
       </p>
     );
+  const otherPower = seriesPower(
+    days.filter(day => day.date >= from && day.date <= to),
+    usage,
+  );
   const note = (
     <p className="pn-note">
       Média de cada dia neste uso{game ? ", só nos minutos jogando" : ""}. O ar de fora é {AIR_SOURCE} para as
-      horas do uso, não é a temperatura do quarto.
+      horas do uso, não é a temperatura do quarto. {otherPower}
     </p>
   );
   if (withData.length === 1) {

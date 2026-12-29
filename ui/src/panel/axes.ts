@@ -1,5 +1,5 @@
 // Scales of the charts, the same on the screen and in the PDF.
-import { ddmm, GPU_W_LIMIT, hhmm, LIMIT, list, NAME, NB, num, type Sensor } from "./text";
+import { ddmm, hhmm, LIMIT, list, NAME, NB, num, type Sensor } from "./text";
 
 export type Axis = "test" | "clock" | "date";
 export type Range = [number, number];
@@ -11,14 +11,12 @@ export const limitLines = (sensors: Sensor[]): LimitLine[] =>
     y,
     name: `Limite ${list(sensors.filter(s => LIMIT[s] === y).map(s => (s === "ssd" ? "do SSD" : `da ${NAME[s]}`)))}`,
   }));
-export const wattLimit = (): LimitLine[] =>
-  GPU_W_LIMIT == null ? [] : [{ y: GPU_W_LIMIT, name: "Limite de consumo da GPU" }];
 
 type Values = (number | null | undefined)[];
-/** Axis of the GPU power: fits the highest reading and the limit of the card. */
+/** Axis of the GPU power, at least up to 200 W. */
 export const wattRange = (values: Values): Range => [
   0,
-  Math.max(200, Math.ceil(Math.max(GPU_W_LIMIT ?? 0, ...values.map(x => x ?? 0)) / 100) * 100),
+  Math.max(200, Math.ceil(Math.max(0, ...values.map(x => x ?? 0)) / 100) * 100),
 ];
 const Y_STEPS = [0.2, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 5000, 10000, 50000];
 /** Range of the Y axis that covers the values, in round steps. */

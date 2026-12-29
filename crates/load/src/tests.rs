@@ -10,6 +10,7 @@ use phlegethon_core::{
     config::{Config, Limits},
     lock::test_running,
     paths::DataDir,
+    power::PowerSource,
     testlog::{self, HEADER, PHASES, Phase, id_of},
 };
 use phlegethon_sensors::{Gpu, HW_POWER_BRAKE, Reading, Source};
@@ -109,7 +110,14 @@ impl<F: FnMut(usize) -> Reading> Source for Script<F> {
 }
 
 fn cool() -> Reading {
-    let gpu = Gpu { temp_c: 47, use_pct: Some(8), power_w: Some(12.0), reasons: Some(4), ..Gpu::default() };
+    let gpu = Gpu {
+        temp_c: 47,
+        use_pct: Some(8),
+        power_w: Some(12.0),
+        power_limit_w: Some(142.5),
+        reasons: Some(4),
+        ..Gpu::default()
+    };
     Reading {
         cpu_c: Some(52.9),
         ssd_c: Some(41.2),
@@ -117,6 +125,7 @@ fn cool() -> Reading {
         gpu: Some(gpu),
         ram_mb: Some(3900),
         ssd_written_kbs: Some(120),
+        power_source: Some(PowerSource::Ac),
         ..Reading::default()
     }
 }
@@ -231,7 +240,7 @@ fn the_full_test_writes_the_log_the_panel_reads() {
 
     let rows: Vec<&str> = text.lines().skip(1).filter(|l| !l.starts_with('#')).collect();
     assert_eq!(rows.len(), PHASES.iter().map(|p| p.seconds as usize).sum::<usize>());
-    assert_eq!(rows[0].get(19..), Some(",idle,52,41,47,12.0,8,Not Active,19,3900,,120"));
+    assert_eq!(rows[0].get(19..), Some(",idle,52,41,47,12.0,8,Not Active,19,3900,,120,142.5,ac"));
 
     let mut expected = vec!["cpu 4", "gpu 0.5", "gpu 1"];
     // cpu+gpu, then bursts: once at the start and 12 times back on.
@@ -239,6 +248,22 @@ fn the_full_test_writes_the_log_the_panel_reads() {
     expected.extend(["ram 3221225472", "ssd /data 120"]);
     assert_eq!(launched, expected);
     assert!(pids(&b.pid_file()).iter().all(|p| !running(*p)));
+}
+
+#[test]
+fn the_log_follows_the_power_source_and_a_missing_one_stops_nothing() {
+    let b = Bench::new();
+    let source = |i: usize| match i {
+        0..=3 => Some(PowerSource::Ac),
+        4 => None,
+        _ => Some(PowerSource::Battery),
+    };
+    let out = b.run(loaded(6), |i| Reading { power_source: source(i), ..cool() }).unwrap();
+    assert_eq!(out.end, End::Done);
+    let text = fs::read_to_string(out.log).unwrap();
+    let sources: Vec<&str> =
+        text.lines().filter(|l| l.contains(",sample,")).filter_map(|l| l.rsplit(',').next()).collect();
+    assert_eq!(sources, ["ac", "ac", "", "battery", "battery", "battery"]);
 }
 
 #[test]
@@ -317,7 +342,7 @@ fn the_apu_power_is_optional() {
     let b = Bench::new();
     let out = b.run(loaded(2), |_| Reading { apu_w: None, ..cool() }).unwrap();
     assert_eq!(out.end, End::Done);
-    assert!(fs::read_to_string(out.log).unwrap().contains(",Not Active,,3900,,120\n"));
+    assert!(fs::read_to_string(out.log).unwrap().contains(",Not Active,,3900,,120,142.5,ac\n"));
 }
 
 #[test]

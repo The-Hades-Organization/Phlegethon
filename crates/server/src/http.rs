@@ -8,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::any,
 };
-use phlegethon_core::{config::Limits, lock, time};
+use phlegethon_core::{config::Limits, lock, power::PowerSource, time};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -152,6 +152,8 @@ struct TestState {
     reason: Option<&'static str>,
     running: bool,
     open_game: Option<String>,
+    /// What feeds the machine now, for the warning before a test. `None` is unknown.
+    power: Option<PowerSource>,
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -165,6 +167,7 @@ fn test_state(app: &App, source: &Source, _: &Parameters) -> Answer {
         reason: (!app.allow_test).then_some("Abra o painel pelo atalho do menu para poder iniciar o teste."),
         running,
         open_game: days::open_game(&app.real),
+        power: phlegethon_sensors::power_source(&app.sys),
         id: None,
         phase: None,
     };
@@ -207,12 +210,14 @@ fn stop_test(app: &App) -> Answer {
 }
 
 fn run_list(app: &App, source: &Source, _: &Parameters) -> Answer {
+    // The tests are judged with what the history knows, so they wait while it is being converted.
+    days::has_battery(source)?;
     // Without a place there is no "outside" to talk about.
     let now = app.place.as_ref().and_then(|_| source.weather.at(&[time::now()]).0.pop().flatten());
     let limits = if source.simulated { Limits::default() } else { app.limits };
     json(&serde_json::json!({
         "place": app.place,
-        "limits": { "cpu": limits.cpu_c, "gpu": limits.gpu_c, "ssd": limits.ssd_c, "gpuW": days::gpu_limit(source)? },
+        "limits": { "cpu": limits.cpu_c, "gpu": limits.gpu_c, "ssd": limits.ssd_c },
         "phases": runs::phases(),
         "weatherNow": now,
         "runs": runs::list(source)?,

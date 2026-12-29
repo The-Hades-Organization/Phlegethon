@@ -45,7 +45,7 @@ struct Session {
     temperature: GetU32Of,
     clock: Option<GetU32Of>,
     power: Option<GetU32>,
-    power_limit_w: Option<f64>,
+    power_limit: Option<GetU32>,
     fan: Option<GetU32>,
     utilization: Option<GetUtilization>,
     memory: Option<GetMemory>,
@@ -84,15 +84,13 @@ impl Session {
                 shutdown();
                 return None;
             }
-            // Read once: it only changes when someone sets it by hand.
-            let limit: Option<GetU32> = library.get(b"nvmlDeviceGetEnforcedPowerLimit\0").ok().map(|f| *f);
             Some(Self {
                 device,
                 shutdown,
                 temperature,
                 clock: library.get(b"nvmlDeviceGetClockInfo\0").ok().map(|f| *f),
                 power: library.get(b"nvmlDeviceGetPowerUsage\0").ok().map(|f| *f),
-                power_limit_w: limit.and_then(|f| checked(|v| f(device, v))).map(watts),
+                power_limit: library.get(b"nvmlDeviceGetEnforcedPowerLimit\0").ok().map(|f| *f),
                 fan: library.get(b"nvmlDeviceGetFanSpeed\0").ok().map(|f| *f),
                 utilization: library.get(b"nvmlDeviceGetUtilizationRates\0").ok().map(|f| *f),
                 memory: library.get(b"nvmlDeviceGetMemoryInfo\0").ok().map(|f| *f),
@@ -112,7 +110,8 @@ impl Session {
                 temp_c: checked(|v| (self.temperature)(d, TEMPERATURE_GPU, v))?.into(),
                 use_pct: self.utilization.and_then(|f| checked(|v| f(d, v))).map(|u: Utilization| u.gpu.into()),
                 power_w: self.power.and_then(|f| checked(|v| f(d, v))).map(watts),
-                power_limit_w: self.power_limit_w,
+                // With the power it limits. No card works at 0 W: that is a limit that was not read.
+                power_limit_w: self.power_limit.and_then(|f| checked(|v| f(d, v))).filter(|mw| *mw > 0).map(watts),
                 clock_mhz: self.clock.and_then(|f| checked(|v| f(d, CLOCK_GRAPHICS, v))).map(i64::from),
                 mem_mb: self
                     .memory
@@ -172,6 +171,45 @@ impl Nvml {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_power_limit_follows_the_one_in_force() {
+        use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::SeqCst};
+        static LIMIT: AtomicU32 = AtomicU32::new(35_000);
+        static ANSWER: AtomicI32 = AtomicI32::new(SUCCESS);
+        unsafe extern "C" fn nothing() -> c_int {
+            SUCCESS
+        }
+        unsafe extern "C" fn temperature(_: Device, _: c_uint, out: *mut c_uint) -> c_int {
+            // SAFETY: `checked` passes a pointer to a live value.
+            unsafe { *out = 50 };
+            SUCCESS
+        }
+        unsafe extern "C" fn limit(_: Device, out: *mut c_uint) -> c_int {
+            // SAFETY: as above.
+            unsafe { *out = LIMIT.load(SeqCst) };
+            ANSWER.load(SeqCst)
+        }
+        let session = Session {
+            device: ptr::null_mut(),
+            shutdown: nothing,
+            temperature,
+            clock: None,
+            power: None,
+            power_limit: Some(limit),
+            fan: None,
+            utilization: None,
+            memory: None,
+            reasons: None,
+            _library: libloading::os::unix::Library::this().into(),
+        };
+        let read = || session.read().unwrap().power_limit_w;
+        assert_eq!(read(), Some(35.0));
+        LIMIT.store(95_000, SeqCst);
+        assert_eq!(read(), Some(95.0));
+        ANSWER.store(3, SeqCst); // NVML_ERROR_NOT_SUPPORTED
+        assert_eq!(read(), None);
+    }
 
     #[test]
     fn a_missing_gpu_is_tried_again_only_after_a_minute() {

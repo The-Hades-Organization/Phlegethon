@@ -62,6 +62,8 @@ phlegethon test --validate    # 8 seconds of light load, to check the sensors
 
 It needs an NVIDIA card with OpenCL.
 
+On battery, the panel and the terminal warn you before the test. The limits of the CPU and the GPU are usually lower there, so the result can only be compared with other tests on battery, and 24 minutes of load use a lot of charge. The power source is in the last column of the log: `ac`, `battery`, `none` without a battery in the machine, or empty if it could not be read.
+
 ## Reading the result
 
 Every line of the log is synced to disk before the next one, so the log tells how far the test went even if the power goes out:
@@ -72,3 +74,5 @@ Every line of the log is synced to disk before the next one, so the log tells ho
 - **No end.** The log just stops: the machine froze or lost power. The log says when and at what temperature, not why.
 
 The panel compares the average of the last 20 readings of each phase, if both tests ran the same phase before it. The cool-down of tests from before the RAM and SSD phases is left out for that reason. It shows the measured difference and also the difference without the change in outdoor temperature, if you set a location. When an improvement or a worsening appears only in the second one, the panel says "probable". Outdoor temperature is not the temperature of your room, so treat it as a hint.
+
+Two tests are compared only if both ran on the same power source from start to end. A test in which it changed is marked and gets no conclusion, although a cut-off or a log without an end still counts. Tests from before the source was recorded are compared as always on a machine without a battery, and with nothing on a laptop.

@@ -17,6 +17,7 @@ import {
   countVerdicts,
   dayBlocks,
   isGame,
+  makePair,
   matching,
   periodRange,
   previousWith,
@@ -230,10 +231,14 @@ function Days({ days, plan, mode }: Shell & { mode: Mode }) {
   const changed = blocks?.filter(block => block.items.some(i => shows(i) && i.verdict !== "same")) ?? [];
   const phraseOf = (block: NonNullable<typeof blocks>[number]) =>
     changesPhrase(where(block.usage, isGame(days, block.usage)), block.items.filter(shows));
+  const repeated = usage ? [usage] : ["idle", ...b.usages.map(u => u.app)];
+  const apart = repeated.some(usage => averages(a, usage) && averages(b, usage) && !makePair(a, b, usage));
   const dates = `De ${ddmm(a.date)} para ${ddmm(b.date)}`;
   const titleOf = () => {
     if (request.error) return "Não deu para comparar estes dias.";
     if (!blocks) return undefined;
+    if (!blocks.length && apart)
+      return "Estes dois dias não têm nenhum uso em comum com a mesma fonte de energia por pelo menos 5 minutos.";
     if (!blocks.length) return "Estes dois dias não têm uso em comum com pelo menos 5 minutos medidos.";
     if (!items.length) return "Falta a leitura deste sensor em um dos dois dias.";
     if (changed.length) return phraseOf(changed[0]);
@@ -254,7 +259,7 @@ function Days({ days, plan, mode }: Shell & { mode: Mode }) {
     const compared = new Set(changes.map(usageOf));
     const alone = (day: Day) => day.usages.filter(u => !compared.has(u.app));
     const has = (day: Day, app: string) => day.usages.some(u => u.app === app);
-    const names = (apps: { app: string }[]) => list(apps.slice(0, 6).map(u => appName(u.app)));
+    const names = (apps: { app: string }[]) => list(apps.slice(0, 6).map(u => usageName(u.app)));
     for (const [day, other] of [
       [a, b],
       [b, a],
@@ -264,7 +269,14 @@ function Days({ days, plan, mode }: Shell & { mode: Mode }) {
       if (only.length) unpaired.push([`Só em ${ddmm(day.date)}`, names(only) + more]);
     }
     const both = alone(b).filter(u => has(a, u.app));
-    if (both.length) unpaired.push(["Menos de 5 minutos medidos em um dos dias", names(both)]);
+    const enough = (u: { app: string }) => !!averages(a, u.app) && !!averages(b, u.app);
+    const otherSource: { app: string }[] = both.filter(u => enough(u) && !makePair(a, b, u.app));
+    const few = both.filter(u => !otherSource.includes(u));
+    if (few.length) unpaired.push(["Menos de 5 minutos medidos em um dos dias", names(few)]);
+    if (averages(a, "idle") && averages(b, "idle") && !makePair(a, b, "idle"))
+      otherSource.unshift({ app: "idle" });
+    if (otherSource.length)
+      unpaired.push(["Sem a mesma fonte de energia nos dois dias", names(otherSource)]);
   }
   let reason = null;
   if (request.error) reason = title;
@@ -337,7 +349,8 @@ function Days({ days, plan, mode }: Shell & { mode: Mode }) {
         {request.error && <Retry onClick={request.retry} />}
         <Section title={blocksTitle}>
           <p className="pn-support">
-            Compara só o que se repetiu nos dois dias, com pelo menos 5 minutos em cada um.
+            Compara só o que se repetiu nos dois dias, com pelo menos 5 minutos em cada um
+            {a.power || b.power ? " e com a mesma fonte de energia" : ""}.
           </p>
           {blocks && (
             <AnimatedList className="pn-usage-blocks">
@@ -444,7 +457,7 @@ function Tests({ runs, days, plan }: Shell) {
   const changes = comparison ? matching(comparison, sensors, state.phase) : [];
   let title;
   if (request.error) title = "Não deu para comparar agora.";
-  else if (comparison) title = summarizeRun(a, comparison, sensors, state.phase).split(/(?<=\.) Em /)[0];
+  else if (comparison) title = summarizeRun(b, a, comparison, sensors, state.phase).split(/(?<=\.) Em /)[0];
   const support = changes.length
     ? [`Em ${plural(changes.length, "comparação", "comparações")}, ${countVerdicts(changes)}.`]
     : [];

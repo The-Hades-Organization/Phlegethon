@@ -1,12 +1,14 @@
 //! Load-test runs, read from their logs. Nothing here changes or deletes a log.
 use crate::{
-    Source,
-    judge::{Change, max, mean, tenth},
+    Source, days,
+    judge::{Change, GpuPower, gpu_power, max, mean, tenth},
+    power::{Power, comparable},
     weather,
 };
 use phlegethon_core::{
     config::Location,
     legacy,
+    power::PowerSource,
     testlog::{self, PHASES},
     time,
 };
@@ -44,6 +46,10 @@ pub struct Sample {
     pub ram_mb: Option<f64>,
     pub ssd_read_kbs: Option<f64>,
     pub ssd_written_kbs: Option<f64>,
+    /// Power limit of the GPU in force at this reading.
+    pub gpu_limit_w: Option<f64>,
+    /// `null` is unknown, as in the logs that do not have it.
+    pub power: Option<PowerSource>,
     #[serde(skip)]
     ts: i64,
 }
@@ -119,6 +125,9 @@ pub struct Run {
     /// Phases this machine had no room for, with the reason.
     pub skipped: Vec<Skipped>,
     pub peaks: Peaks,
+    pub gpu_power: Option<GpuPower>,
+    /// `null` on a machine without a battery: it does not apply, and changes nothing.
+    pub power: Option<Power>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -142,10 +151,13 @@ pub struct PhaseChange {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Comparison {
     pub from: String,
     pub to: String,
     pub outdoor: Option<f64>,
+    /// Whether both ran, from start to end, on the same known power source. If not, there is nothing to compare.
+    pub same_power: bool,
     pub phases: Vec<PhaseChange>,
 }
 
@@ -227,6 +239,8 @@ fn parse(text: &str, age: f64, source: &Source) -> Log {
                 ram_mb: number(9),
                 ssd_read_kbs: number(10),
                 ssd_written_kbs: number(11),
+                gpu_limit_w: number(12),
+                power: columns.get(13).and_then(|c| PowerSource::from_word(c.trim())),
                 ts,
             });
         }
@@ -237,6 +251,20 @@ fn parse(text: &str, age: f64, source: &Source) -> Log {
 /// `(phase, text)` of the events `<word> <phase>: <text>`.
 fn notes<'a>(log: &'a Log, word: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
     log.events.iter().filter_map(move |e| e.text.strip_prefix(word)?.trim_start().split_once(": "))
+}
+
+/// Each reading of the GPU power is judged by the limit of its moment. The older logs do not have it, but the collector
+/// may have been recording it meanwhile.
+fn gpu(source: &Source, samples: &[Sample]) -> Option<GpuPower> {
+    let recorded = match (samples.first(), samples.last()) {
+        (Some(a), Some(z)) if samples.iter().all(|s| s.gpu_limit_w.is_none()) => {
+            // Without a history, or while it is being converted, the limit is just unknown.
+            days::gpu_limits(source, (a.ts - 60, z.ts)).unwrap_or_default()
+        }
+        _ => Default::default(),
+    };
+    let limit = |s: &Sample| s.gpu_limit_w.or_else(|| recorded.get(&(s.ts.div_euclid(60) * 60)).copied());
+    gpu_power(samples.iter().filter_map(|s| Some((s.gpu_w?, limit(s)))))
 }
 
 pub fn summary(source: &Source, id: &str, log: &Log) -> Option<Run> {
@@ -307,6 +335,8 @@ pub fn summary(source: &Source, id: &str, log: &Log) -> Option<Run> {
             .map(|(phase, why)| Skipped { phase: phase.into(), reason: why.into() })
             .collect(),
         peaks: Peaks { cpu: peak(|s| s.cpu), gpu: peak(|s| s.gpu), ssd: peak(|s| s.ssd), gpu_w: peak(|s| s.gpu_w) },
+        gpu_power: gpu(source, samples),
+        power: Power::of(samples.iter().map(|s| s.power)).on(days::has_battery(source).unwrap_or(false)),
     })
 }
 
@@ -325,12 +355,15 @@ pub fn list(source: &Source) -> anyhow::Result<Vec<Run>> {
 
 /// Difference per phase both runs have, raw and without the outdoor-air difference. Negative means cooler.
 ///
-/// A phase starts with the heat of the one before it, so both runs must have come from the same phase.
+/// A phase starts with the heat of the one before it, so both runs must have come from the same phase. The limits of the
+/// CPU and the GPU move with the power source, so it must be the same too.
 pub fn compare(a: &Run, b: &Run) -> Comparison {
     let air = a.weather.as_ref().zip(b.weather.as_ref()).map(|(a, b)| tenth(b.temp - a.temp));
+    let same_power = a.power == b.power && comparable(a.power);
     let phases = b
         .phases
         .iter()
+        .filter(|_| same_power)
         .filter_map(|after| {
             let before = a.phases.iter().find(|p| p.phase == after.phase)?;
             if before.n.min(after.n) < 15 || came_from(a, &after.phase) != came_from(b, &after.phase) {
@@ -345,7 +378,7 @@ pub fn compare(a: &Run, b: &Run) -> Comparison {
             Some(PhaseChange { phase: after.phase.clone(), partial: !before.complete || !after.complete, items })
         })
         .collect();
-    Comparison { from: a.id.clone(), to: b.id.clone(), outdoor: air, phases }
+    Comparison { from: a.id.clone(), to: b.id.clone(), outdoor: air, same_power, phases }
 }
 
 fn came_from<'a>(run: &'a Run, phase: &str) -> Option<&'a str> {
@@ -400,6 +433,62 @@ mod tests {
         let c = compare(&run, &run);
         assert_eq!(c.phases[0].items.iter().map(|i| i.sensor).collect::<Vec<_>>(), ["cpu"]);
         assert_eq!((c.outdoor, c.phases[0].items[0].change.adjusted), (None, None));
+    }
+
+    #[test]
+    fn the_power_of_a_test_is_judged_by_the_limit_of_each_moment() {
+        let f = fixture(true);
+        let line = |s: i32, w: i32, limit: &str| {
+            format!("2026-12-28 10:00:{s:02},cpu,60,40,50,{w},8,Not Active,30,,,{limit}\n")
+        };
+        let of = |text: String| summary(&f.app.real, "x", &parse(&text, 99.0, &f.app.real)).unwrap().gpu_power.unwrap();
+        // Unplugged halfway: 90 W was within the limit of its moment.
+        let moved = of(line(1, 90, ",95") + &line(2, 34, ",35"));
+        assert_eq!(moved, GpuPower { w: 90.0, limit: Some(95.0), over: None });
+        assert_eq!(of(line(1, 90, ",95") + &line(2, 45, ",35")).over.unwrap().w, 45.0);
+
+        // An older log has no limit: the one of the history counts, and without it there is no verdict.
+        let old = line(1, 90, "");
+        assert_eq!(of(old.clone()), GpuPower { w: 90.0, limit: None, over: None });
+        let ts = time::parse("2026-12-28 10:00:00", &f.app.real.tz).unwrap();
+        let db = phlegethon_core::db::open_writer(&f.app.real.data.database()).unwrap();
+        db.execute("insert into minute(ts,gpu_limit_w) values(?,950)", [ts]).unwrap();
+        assert_eq!(of(old).limit, Some(95.0));
+    }
+
+    #[test]
+    fn only_tests_on_the_same_power_source_are_compared() {
+        let f = fixture(true);
+        let run = |sources: [&str; 2]| {
+            let line = |s: usize| {
+                format!("2026-12-28 10:00:{s:02},cpu,60,40,50,12.5,8,Not Active,30,,,,,{}\n", sources[s / 10])
+            };
+            let text: String = (0..20).map(line).collect();
+            summary(&f.app.real, "x", &parse(&text, 99.0, &f.app.real)).unwrap()
+        };
+        let old = || summary(&f.app.real, "x", &parse(&log(&[("cpu", 20, 60)], ""), 99.0, &f.app.real)).unwrap();
+        let compared = |a: &Run, b: &Run| {
+            let c = compare(a, b);
+            assert_eq!(c.same_power, !c.phases.is_empty());
+            c.same_power
+        };
+        // A desktop: what is not applicable and what older logs do not say are the same.
+        let desktop = run(["none"; 2]);
+        assert_eq!((desktop.power, old().power), (None, None));
+        assert!(compared(&old(), &old()) && compared(&old(), &desktop) && compared(&desktop, &desktop));
+
+        let (ac, battery, changed) = (run(["ac"; 2]), run(["battery"; 2]), run(["ac", "battery"]));
+        assert_eq!(changed.power, Some(Power::Changed));
+        assert!(compared(&ac, &ac) && compared(&battery, &battery));
+        assert!(!compared(&ac, &battery) && !compared(&changed, &changed) && !compared(&changed, &ac));
+        assert!(!compared(&old(), &ac), "unknown is not AC");
+
+        // Once the history shows a battery, an older log could have been on either source.
+        let db = phlegethon_core::db::open_writer(&f.app.real.data.database()).unwrap();
+        db.execute("insert into minute(ts,power_source) values(60,1)", []).unwrap();
+        assert_eq!(old().power, Some(Power::Unknown));
+        assert!(!compared(&old(), &old()));
+        assert_eq!(run(["ac", ""]).power, Some(Power::Unknown));
     }
 
     #[test]

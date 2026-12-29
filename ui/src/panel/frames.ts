@@ -1,6 +1,6 @@
 // The frames of a chart of readings (temperature, use, power...) and the rows that feed them.
-import type { Day, Interval, Row, Run } from "@/lib/api";
-import { type LimitLine, limitLines, type Range, valueRange, wattLimit, wattRange } from "./axes";
+import type { Day, Interval, Row, Run, Sample } from "@/lib/api";
+import { type LimitLine, limitLines, type Range, valueRange, wattRange } from "./axes";
 import { endOf } from "./rules";
 import { appName, minuteOf, NAME, SENSORS, type Sensor, sensorsOf, when } from "./text";
 
@@ -42,12 +42,23 @@ export const temperatureFrame = (sensors: Sensor[], title = "Temperatura"): Fram
   range: () => [20, 100],
   limits: limitLines(sensors),
 });
-export const gpuPowerFrame = (): Frame => ({
-  ...single("Consumo da GPU", "W", "gpuW", "gpu", wattRange),
-  limits: wattLimit(),
-});
+/** The power of the GPU and its limit: one line if it was the same all the time, or a curve with what is known of it. */
+export function gpuPowerFrame(rows: (ChartRow | Sample)[]): Frame {
+  const frame = single("Consumo da GPU", "W", "gpuW", "gpu", wattRange);
+  const limits = new Set(rows.filter(row => row.gpuW != null).map(row => (row.gpuLimitW ?? null) as number | null));
+  const [limit] = limits;
+  if (limits.size === 1 && limit != null)
+    return {
+      ...frame,
+      range: values => wattRange([...values, limit]),
+      limits: [{ y: limit, name: "Limite de consumo da GPU" }],
+    };
+  if (limits.size > 1)
+    frame.series.push({ key: "gpuLimitW", name: "Limite em vigor", color: "var(--base)", dashed: true });
+  return frame;
+}
 /** What the readings charts show under each choice of the sensor filter. */
-export function framesOf(sensor: string): Frame[] {
+export function framesOf(sensor: string, rows: ChartRow[]): Frame[] {
   switch (sensor) {
     case "cpu":
       return [
@@ -59,7 +70,7 @@ export function framesOf(sensor: string): Frame[] {
       return [
         temperatureFrame(["gpu"], "Temperatura da GPU"),
         single("Uso da GPU", "%", "gpuUse", "gpu", percent),
-        gpuPowerFrame(),
+        gpuPowerFrame(rows),
       ];
     case "ssd":
       return [
@@ -110,6 +121,7 @@ const COLUMN: Record<string, [name: string, divisor?: number]> = {
   cpuUse: ["cpu_use"],
   gpuUse: ["gpu_use"],
   gpuW: ["gpu_w"],
+  gpuLimitW: ["gpu_limit_w"],
   apuW: ["apu_w"],
   read: ["ssd_read_kbs", 1024],
   written: ["ssd_written_kbs", 1024],
@@ -162,6 +174,7 @@ const COMPONENTS: { id: Sensor | "ram"; name: string; measures: Measure[] }[] = 
 export const componentsOf = (sensor: string) => COMPONENTS.filter(c => !sensor || sensor === c.id);
 export const chartRow = (row: Row, t: number): ChartRow => ({
   t,
+  power: row.power_source,
   ...Object.fromEntries(Object.keys(COLUMN).map(key => [key, readValue(row, key)])),
 });
 

@@ -1664,6 +1664,12 @@ button.pn-phrase[aria-pressed="true"] {
   color: var(--muted-foreground);
   margin-left: auto;
 }
+.pn-power {
+  color: var(--muted-foreground);
+  font-size: var(--t-data);
+  font-weight: 400;
+  vertical-align: middle;
+}
 .pn-versus table {
   width: 100%;
   border-collapse: collapse;

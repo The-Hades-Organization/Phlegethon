@@ -4,8 +4,12 @@ mod open;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use phlegethon_core::{config::Config, paths, paths::DataDir};
-use std::{io::IsTerminal, path::PathBuf, process::ExitCode};
+use phlegethon_core::{config::Config, paths, paths::DataDir, power::PowerSource};
+use std::{
+    io::IsTerminal,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 #[derive(Parser)]
 #[command(name = "phlegethon", version, about = "Local health record for a Linux PC")]
@@ -88,6 +92,10 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::Open { test } => open::run(config.panel.port, test)?,
         Command::Test { validate, yes } => {
+            // Also without a question to answer: the comparison is what suffers, and the person may want to stop.
+            if phlegethon_sensors::power_source(Path::new("/sys")) == Some(PowerSource::Battery) {
+                println!("{ON_BATTERY}");
+            }
             if !validate && !yes {
                 confirm()?;
             }
@@ -105,6 +113,10 @@ fn run(command: Command) -> Result<ExitCode> {
     }
     Ok(ExitCode::SUCCESS)
 }
+
+const ON_BATTERY: &str = "Atenção: a máquina está na bateria. Nela os limites de CPU e GPU costumam ser menores, e o \
+                          resultado só pode ser comparado com outros testes na bateria. O teste também gasta muita carga: \
+                          prefira ligar na tomada antes.";
 
 /// The panel starts the test without a terminal and has its own confirmation, so only a person at a prompt is asked.
 fn confirm() -> Result<()> {
@@ -145,6 +157,13 @@ fn sensors() {
     show("Limite", r.gpu.and_then(|g| g.power_limit_w), "W");
     show("SSD", r.ssd_c, "°C");
     show("RAM", int(r.ram_mb), "MB");
+    let source = match r.power_source {
+        Some(PowerSource::NotApplicable) => "não se aplica (sem bateria)",
+        Some(PowerSource::Ac) => "tomada",
+        Some(PowerSource::Battery) => "bateria",
+        None => "sem leitura",
+    };
+    println!("{:<12}{source}", "Energia");
 }
 
 #[cfg(test)]

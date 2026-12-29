@@ -1,5 +1,5 @@
 // Vocabulary of the panel: names, limits, numbers and dates in pt-BR. No rule about verdicts lives here.
-import { DEMO, type Limits, type Run, type Sensor, type Verdict } from "@/lib/api";
+import { DEMO, type Limits, type Power, type Run, type Sensor, type Verdict } from "@/lib/api";
 
 export type { Sensor };
 export const SENSORS: Sensor[] = ["cpu", "gpu", "ssd"];
@@ -7,14 +7,28 @@ export const NAME: Record<Sensor, string> = { cpu: "CPU", gpu: "GPU", ssd: "SSD"
 export const ARTICLE: Record<Sensor, string> = { cpu: "a CPU", gpu: "a GPU", ssd: "o SSD" };
 /** Limits of this machine, from the API; nothing that uses them shows up before `setLimits`. */
 export let LIMIT: Record<Sensor, number> = { cpu: 90, gpu: 90, ssd: 80 };
-/** null = no card reports its power limit: no text and no line about it. */
-export let GPU_W_LIMIT: number | null = null;
-export const setLimits = ({ gpuW, ...temperature }: Limits) => {
-  LIMIT = temperature;
-  GPU_W_LIMIT = gpuW;
+export const setLimits = (limits: Limits) => {
+  LIMIT = limits;
 };
 /** Sensors that show up under the filter. Memory has no temperature and no verdict. */
 export const sensorsOf = (s: string): Sensor[] => (SENSORS.includes(s as Sensor) ? [s as Sensor] : SENSORS);
+
+/** In a sentence, after "rodou" or a time. */
+export const ON_POWER: Record<Power, string> = {
+  ac: "na tomada",
+  battery: "na bateria",
+  none: "sem bateria instalada",
+  changed: "com troca de fonte",
+  unknown: "sem registro da fonte",
+};
+/** On its own. */
+export const POWER_NAME: Record<Power, string> = {
+  ac: "Na tomada",
+  battery: "Na bateria",
+  none: "Sem bateria instalada",
+  changed: "A fonte de energia mudou",
+  unknown: "Fonte de energia sem registro",
+};
 
 export const PERIODS: Record<string, string> = {
   7: "Últimos 7 dias",
