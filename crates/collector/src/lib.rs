@@ -73,6 +73,7 @@ struct Collector {
     /// Focus changes, when something is watching them.
     focus: Option<Receiver<Change>>,
     tracker: Tracker,
+    names: steam::Names,
     cap_mb: u32,
     loaded: bool,
     flush: Every,
@@ -91,6 +92,7 @@ impl Collector {
             host,
             focus: None,
             tracker,
+            names: steam::Names::default(),
             cap_mb,
             loaded: false,
             flush: Every::new(FLUSH_EVERY),
@@ -152,7 +154,11 @@ impl Collector {
         if let Some(watts) = reading.gpu.and_then(|g| g.power_limit_w) {
             report("GPU limit", self.store.gpu_limit(watts));
         }
-        report("game names", self.store.names(&steam::names(&self.host.steamapps)));
+        let saved = self.store.names(&self.names.changed(&self.host.steam));
+        if saved.is_err() {
+            self.names.forget();
+        }
+        report("game names", saved);
     }
 }
 

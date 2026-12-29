@@ -6,12 +6,14 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 
 pub struct Host {
     pub proc: PathBuf,
-    pub steamapps: PathBuf,
+    /// Where Steam itself may be installed. Each one lists its other library folders.
+    pub steam: Vec<PathBuf>,
 }
 
 impl Host {
     pub fn real() -> Self {
-        Self { proc: "/proc".into(), steamapps: paths::home().join(".local/share/Steam/steamapps") }
+        let steam = [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"];
+        Self { proc: "/proc".into(), steam: steam.map(|root| paths::home().join(root)).into() }
     }
 
     pub fn boot_id(&self) -> anyhow::Result<String> {

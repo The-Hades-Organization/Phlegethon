@@ -17,7 +17,6 @@ impl Fake {
         let fake = Self { dir: tempfile::tempdir().unwrap() };
         fake.put("proc/sys/kernel/random/boot_id", "boot-a\n");
         fake.put("proc/uptime", "1000.50 9.9\n");
-        fs::create_dir_all(fake.path("steamapps")).unwrap();
         fake
     }
     fn path(&self, file: &str) -> PathBuf {
@@ -29,7 +28,7 @@ impl Fake {
         fs::write(file, text).unwrap();
     }
     fn collector(&self) -> Collector {
-        let host = Host { proc: self.path("proc"), steamapps: self.path("steamapps") };
+        let host = Host { proc: self.path("proc"), steam: vec![self.path("steam"), self.path("linked")] };
         Collector::open(&self.path("history.db"), host, 1000).unwrap()
     }
     fn db(&self) -> Connection {
@@ -243,10 +242,10 @@ fn a_steam_game_is_one_session_with_a_name() {
     fake.process(12, "grep\0reaper SteamLaunch AppId=77\0", 1);
     fake.process(13, "/steam/reaper\0SteamLaunch\0AppId=\0", 1);
     fake.put(
-        "steamapps/appmanifest_42.acf",
+        "steam/steamapps/appmanifest_42.acf",
         "\"AppState\"\n{\n\t\"appid\"\t\t\"42\"\n\t\"name\"\t\t\"Some Game\"\n}\n",
     );
-    fake.put("steamapps/appmanifest_43.acf", "\"AppState\" {");
+    fake.put("steam/steamapps/appmanifest_43.acf", "\"AppState\" {");
     let (mut c, start) = (fake.collector(), Instant::now());
     c.tick(&idle(), T0, start).unwrap();
     fake.put("proc/uptime", "1030.90 9.9\n"); // rounding moves the computed start by a second
@@ -264,6 +263,59 @@ fn a_steam_game_is_one_session_with_a_name() {
     fs::remove_dir_all(fake.path("proc/10")).unwrap();
     c.tick(&idle(), T0 + 64, start + seconds(64)).unwrap();
     assert_eq!(fake.get::<i64>("select count(*) from open_app"), 2);
+}
+
+fn manifest(id: u32, name: &str) -> String {
+    format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"{id}\"\n\t\"name\"\t\t\"{name}\"\n}}\n")
+}
+
+/// `libraryfolders.vdf` as Steam writes it, with the numbers of the games of each library.
+fn library_list(folders: &[PathBuf]) -> String {
+    let entry = |(i, folder): (usize, &PathBuf)| {
+        format!(
+            "\t\"{i}\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t\t\"apps\"\n\t\t{{\n\t\t\t\"42\"\t\t\"1\"\n\t\t}}\n\t}}\n",
+            folder.display()
+        )
+    };
+    format!("\"libraryfolders\"\n{{\n{}}}\n", folders.iter().enumerate().map(entry).collect::<String>())
+}
+
+#[test]
+fn a_game_in_any_library_folder_has_a_name() {
+    let fake = Fake::new();
+    // The root lists itself, a library on another disk and one on a disk that is not mounted.
+    let folders = ["steam", "disk", "unmounted"].map(|f| fake.path(f));
+    fake.put("steam/steamapps/libraryfolders.vdf", &library_list(&folders));
+    fake.put("steam/steamapps/appmanifest_42.acf", &manifest(42, "Some Game"));
+    fake.put("disk/steamapps/appmanifest_43.acf", &manifest(43, "Other Disk"));
+    let (mut c, start) = (fake.collector(), Instant::now());
+    c.tick(&idle(), T0, start).unwrap();
+    let names = || fake.get::<String>("select group_concat(class||'='||name, ';' order by class) from app");
+    assert_eq!(names(), "steam_app_42=Some Game;steam_app_43=Other Disk");
+    // The disk is mounted later.
+    fake.put("unmounted/steamapps/appmanifest_44.acf", &manifest(44, "Late Disk"));
+    c.tick(&idle(), T0 + 600, start + seconds(600)).unwrap();
+    assert_eq!(names(), "steam_app_42=Some Game;steam_app_43=Other Disk;steam_app_44=Late Disk");
+}
+
+#[test]
+fn a_manifest_is_read_once_until_it_changes_even_through_a_link() {
+    let fake = Fake::new();
+    fake.put("steam/steamapps/libraryfolders.vdf", &library_list(&[fake.path("linked")]));
+    fake.put("steam/steamapps/appmanifest_42.acf", &manifest(42, "Some Game"));
+    fake.put("steam/steamapps/appmanifest_43.acf", "\"AppState\" {"); // Steam is still writing it
+    std::os::unix::fs::symlink(fake.path("steam"), fake.path("linked")).unwrap();
+    let (mut names, roots) = (steam::Names::default(), [fake.path("steam"), fake.path("linked")]);
+    let game = |id: u32, name: &str| (format!("steam_app_{id}"), name.to_owned());
+    assert_eq!(names.changed(&roots), [game(42, "Some Game")]);
+    assert_eq!(names.changed(&roots), []);
+    fake.put("steam/steamapps/appmanifest_43.acf", &manifest(43, "New"));
+    assert_eq!(names.changed(&roots), [game(43, "New")]);
+    let file = fs::File::options().append(true).open(fake.path("steam/steamapps/appmanifest_42.acf")).unwrap();
+    file.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+    assert_eq!(names.changed(&roots), [game(42, "Some Game")]);
+    names.forget();
+    assert_eq!(names.changed(&roots).len(), 2);
 }
 
 #[test]

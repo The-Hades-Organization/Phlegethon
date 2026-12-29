@@ -1,5 +1,10 @@
 //! Steam games, by their `reaper` process, and their names, by the app manifests.
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 /// Steam's `reaper` lives as long as the game, or the game's launcher.
 pub fn running(proc: &Path, boot: f64) -> BTreeMap<String, i64> {
@@ -42,24 +47,61 @@ fn start_ticks(stat: &str) -> Option<f64> {
     stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
 }
 
-/// `(steam_app_<id>, name)` of the installed games.
-pub fn names(steamapps: &Path) -> Vec<(String, String)> {
-    let manifests = fs::read_dir(steamapps).into_iter().flatten().flatten().filter(|e| {
-        let name = e.file_name();
-        name.to_str().is_some_and(|n| n.starts_with("appmanifest_") && n.ends_with(".acf"))
-    });
-    manifests
-        .filter_map(|e| {
-            let text = fs::read_to_string(e.path()).ok()?;
-            let id = field(&text, "appid").filter(|i| i.bytes().all(|b| b.is_ascii_digit()))?;
-            Some((format!("steam_app_{id}"), field(&text, "name")?.to_owned()))
-        })
-        .collect()
+/// The names of the installed games. Remembers what it read, so a round without changes only lists the folders.
+#[derive(Default)]
+pub struct Names {
+    read: HashMap<PathBuf, SystemTime>,
 }
 
-/// First `"key"  "value"` line.
-fn field<'a>(manifest: &'a str, key: &str) -> Option<&'a str> {
-    manifest.lines().find_map(|line| {
+impl Names {
+    /// `(steam_app_<id>, name)` of the manifests that are new or changed since the last call.
+    pub fn changed(&mut self, roots: &[PathBuf]) -> Vec<(String, String)> {
+        let files = libraries(roots).into_iter().filter_map(|dir| fs::read_dir(dir).ok()).flatten().flatten();
+        let mut names = Vec::new();
+        for file in files {
+            let name = file.file_name();
+            if !name.to_str().is_some_and(|n| n.starts_with("appmanifest_") && n.ends_with(".acf")) {
+                continue;
+            }
+            let (path, Ok(modified)) = (file.path(), file.metadata().and_then(|m| m.modified())) else { continue };
+            if self.read.get(&path) == Some(&modified) {
+                continue;
+            }
+            // One that Steam is still writing is not remembered, so the next round reads it again.
+            if let Some(game) = fs::read_to_string(&path).ok().and_then(|text| game(&text)) {
+                names.push(game);
+                self.read.insert(path, modified);
+            }
+        }
+        names
+    }
+
+    /// Reads everything again next time, for when the names could not be saved.
+    pub fn forget(&mut self) {
+        self.read.clear();
+    }
+}
+
+/// The `steamapps` folder of each library, once each: the roots are often links to one another, and each one lists
+/// itself too. A library on a disk that is not mounted does not resolve and is skipped.
+fn libraries(roots: &[PathBuf]) -> BTreeSet<PathBuf> {
+    let steamapps = |folder: &Path| folder.join("steamapps").canonicalize().ok();
+    let mut found: BTreeSet<PathBuf> = roots.iter().filter_map(|root| steamapps(root)).collect();
+    for root in found.clone() {
+        let list = fs::read_to_string(root.join("libraryfolders.vdf")).unwrap_or_default();
+        found.extend(fields(&list, "path").filter_map(|path| steamapps(Path::new(&path.replace(r"\\", r"\")))));
+    }
+    found
+}
+
+fn game(manifest: &str) -> Option<(String, String)> {
+    let id = fields(manifest, "appid").next().filter(|i| i.bytes().all(|b| b.is_ascii_digit()))?;
+    Some((format!("steam_app_{id}"), fields(manifest, "name").next()?.to_owned()))
+}
+
+/// Values of the `"key"  "value"` lines.
+fn fields<'a>(text: &'a str, key: &str) -> impl Iterator<Item = &'a str> {
+    text.lines().filter_map(move |line| {
         let mut parts = line.split('"').skip(1);
         (parts.next()? == key).then(|| parts.nth(1)).flatten().filter(|v| !v.is_empty())
     })

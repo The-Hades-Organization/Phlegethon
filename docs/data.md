@@ -13,7 +13,7 @@ What Phlegethon records, where it keeps it and what leaves the machine.
 | Boots, and whether each one ended cleanly | Boot id, and whether the collector was told to stop | Each boot |
 | Power limit of the graphics card | NVML | Once each time the collector starts |
 | Serious kernel errors (GPU, PCIe, disk, filesystem, memory) | `journalctl -k` | When they appear |
-| Steam games that are open: app id, name, start and end | The process that Steam keeps while a game runs, and the Steam library | Every 30 s |
+| Steam games that are open: app id, name, start and end | The process that Steam keeps while a game runs, and the manifests in every Steam library folder, Flatpak included | Every 30 s |
 | App in focus: window class, category, start and end | Hyprland's event socket | When the focus changes |
 
 Window titles, visited sites, keys and screen content are never recorded. Hyprland sends the title together with the window class, and the collector drops it before anything else sees it.
