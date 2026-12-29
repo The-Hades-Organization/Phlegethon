@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import type { Comparison, Day, DayChange, Metric, Run, Sample } from "@/lib/api";
+import type { Comparison, Day, DayChange, KernelError, Metric, Run, Sample } from "@/lib/api";
 import { temperatureFrame } from "../frames";
 import type { State } from "../state";
-import { conclude, peaksBox, runPhrases } from "../rules";
+import {
+  conclude,
+  concludeDay,
+  dayPhrases,
+  kernelPhrases,
+  peaksBox,
+  runPhrases,
+  summarizePeriod,
+} from "../rules";
 import { type Sensor, signed } from "../text";
 import {
   compareDaysReport,
@@ -54,7 +62,7 @@ const day = (date: string, app: string, gpu: Metric | null = m(50)): Day => ({
   minutesAbove: { cpu80: 1, gpu80: 0, ssd70: 0, ssd83: 0 },
   weather: null,
   outages: [],
-  events: [],
+  kernelErrors: [],
   usages: [
     {
       app,
@@ -454,5 +462,79 @@ describe("other screens", () => {
     });
     expect(read(toCsv(report))[0]["GPU (°C)"]).toBe("");
     expect(tablesOf(report)[0].rows.every(l => l[2] === null)).toBe(true);
+  });
+});
+
+describe("kernel errors", () => {
+  const error = (text: string, times: string[], corrected = false): KernelError => ({
+    text,
+    count: times.length,
+    varies: false,
+    corrected,
+    first: `2026-01-03 ${times[0]}`,
+    last: `2026-01-03 ${times.at(-1)}`,
+    intervals: corrected
+      ? []
+      : times.map(time => ({ start: `2026-01-03 ${time}`, end: `2026-01-03 ${time}` })),
+  });
+  const xid = error("NVRM: Xid (PCI:0000:01:00): 79", ["09:10:05", "09:40:00"]);
+  const old = error("AER: Corrected error message received", ["09:00:00", "09:00:05", "09:59:00"], true);
+  const dayWith = (...kernelErrors: KernelError[]): Day => ({
+    ...B,
+    minutesAbove: { ...B.minutesAbove, cpu80: 0 },
+    kernelErrors,
+  });
+  const reportOf = (day: Day) =>
+    dayReport({
+      state: stateOf(),
+      day,
+      days: [A, day],
+      runs: [],
+      sensors: ALL,
+      frames: [temperatureFrame(ALL)],
+      rows: [{ t: 540, cpu: 50, gpu: null, ssd: 35 }],
+      x: [540, 600],
+      pairs: [],
+      phrases: dayPhrases(day, []),
+      questions: [],
+      seal: "",
+      ...words,
+      box,
+    });
+
+  test("mark the day and say what was logged, with no cause", () => {
+    const day = dayWith(xid);
+    expect(concludeDay(day, []).seal).toBe("1\u00a0erro do kernel");
+    expect(summarizePeriod([A, day], []).title).toContain("Erros do kernel em 1\u00a0dia.");
+    const [phrase] = kernelPhrases(day);
+    expect(phrase.text).toBe(xid.text);
+    expect(phrase.support).toBe("2\u00a0registros, das 09:10 às 09:40.");
+    expect(kernelPhrases(dayWith(error("Oops", ["01:05:00"])))[0].support).toBe("À 01:05.");
+  });
+  test("an unexpected stop keeps the seal, and the errors are still said", () => {
+    const day = { ...dayWith(xid), outages: [{ time: "2026-01-03 09:41:00" }] };
+    expect(concludeDay(day, []).tone).toBe("outage");
+    expect(dayPhrases(day, []).map(phrase => phrase.id)).toContain("kernel");
+  });
+  test("corrected PCIe errors of old databases neither mark the day nor join the others", () => {
+    const day = dayWith(old);
+    expect(concludeDay(day, []).seal).toBe("Sem alertas");
+    expect(dayPhrases(day, []).some(phrase => phrase.id === "kernel")).toBe(false);
+    const tables = tablesOf(reportOf(dayWith(xid, old)));
+    expect(tables.find(t => t.id === "kernel_errors")!.rows).toHaveLength(1);
+    expect(tables.find(t => t.id === "corrected_pcie_errors")!.rows[0][2]).toBe(3);
+  });
+  test("the report of the day has every error with its first and last time", () => {
+    const o = JSON.parse(toJson(reportOf(dayWith(xid))));
+    const { table } = o.sections.find((s: { title: string }) => s.title === "Erros do kernel");
+    expect(table.rows).toEqual([{ first: xid.first, last: xid.last, count: 2, text: xid.text }]);
+    expect(tablesOf(reportOf(dayWith())).some(t => t.id === "kernel_errors")).toBe(false);
+  });
+  test("the list of days counts them, and nothing recorded is empty, not zero", () => {
+    const rows = read(toCsv(listOf(stateOf(), ALL, [A, dayWith(xid)])));
+    expect(rows.map(row => [row["Erros do kernel"], row["Registros do kernel"]])).toEqual([
+      ["1", "2"],
+      ["", ""],
+    ]);
   });
 });

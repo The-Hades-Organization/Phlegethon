@@ -120,7 +120,9 @@ export function Phrases({
           <>
             <Mark tone={phrase.tone} />
             <span>
-              <span className="pn-text">{phrase.text}</span>
+              <span className="pn-text" data-raw={phrase.raw || undefined} lang={phrase.raw ? "en" : undefined}>
+                {phrase.text}
+              </span>
               {phrase.support && <span className="pn-support">{phrase.support}</span>}
             </span>
           </>

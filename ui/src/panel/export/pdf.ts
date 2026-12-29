@@ -97,7 +97,7 @@ export async function buildPdf(report: Report, fonts: Fonts): Promise<Blob> {
       .setLineDashPattern([], 0)
       .rect(MARGIN, y, W, 9, "FD");
     text(
-      "DADOS SIMULADOS. Nada foi medido na sua máquina: as leituras, os usos e os testes foram inventados.",
+      "DADOS SIMULADOS. Nada foi medido na sua máquina: as leituras, os usos, os testes e os erros foram inventados.",
       MARGIN + 3,
       y + 5.7,
       { size: 9, strong: true },

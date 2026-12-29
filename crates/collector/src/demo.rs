@@ -29,6 +29,37 @@ const LOAD_TESTS: [LoadTest; 4] = [
     LoadTest { day: 27, hour: 13, minute: 15, cpu: 1.03, gpu: 1.02, ssd: 1.5, cut: None },
 ];
 
+/// Made-up kernel errors: day, hour, minute, second and text, which also says that it is simulated. Some repeat with
+/// other addresses and ids. The first of these days has an unexpected stop too.
+const KERNEL_ERRORS: [(i8, i8, i8, i8, &str); 8] = [
+    (
+        22,
+        14,
+        52,
+        8,
+        "NVRM: Xid (PCI:0000:01:00): 31, pid=4242, name=simulated.exe, Ch 0000000e, MMU Fault: ENGINE GRAPHICS faulted @ 0x1_0a5c2000",
+    ),
+    (
+        22,
+        15,
+        31,
+        40,
+        "NVRM: Xid (PCI:0000:01:00): 31, pid=4242, name=simulated.exe, Ch 0000000e, MMU Fault: ENGINE GRAPHICS faulted @ 0x1_3f771000",
+    ),
+    (
+        22,
+        15,
+        41,
+        3,
+        "NVRM: Xid (PCI:0000:01:00): 31, pid=4242, name=simulated.exe, Ch 00000016, MMU Fault: ENGINE GRAPHICS faulted @ 0x2_00de4000",
+    ),
+    (22, 15, 41, 5, "NVRM: Xid (PCI:0000:01:00): 109, pid=4242, name=simulated.exe, Ch 00000016, CTX SWITCH TIMEOUT"),
+    (26, 16, 20, 11, "nvme nvme0: I/O 214 QID 7 timeout, aborting (simulated)"),
+    (26, 16, 20, 12, "nvme nvme0: I/O 215 QID 7 timeout, aborting (simulated)"),
+    (26, 17, 2, 54, "nvme nvme0: I/O 38 QID 2 timeout, aborting (simulated)"),
+    (27, 15, 47, 30, "BTRFS error (device nvme0n1p2): simulated checksum error at logical 5819236352"),
+];
+
 /// Replaces the simulated week under `data.demo()`. Touches nothing outside it, nor files it did not create.
 pub fn generate(data: &DataDir) -> anyhow::Result<()> {
     generate_in(&data.demo(), &TimeZone::system())
@@ -53,6 +84,9 @@ fn generate_in(demo: &DataDir, tz: &TimeZone) -> anyhow::Result<()> {
         test.write(&mut week, &demo.logs())?;
     }
     week.recent_samples()?;
+    for (day, hour, minute, second, text) in KERNEL_ERRORS {
+        tx.execute("insert into event values(?,'kernel',?)", (timestamp(day, hour, minute, second, tz)?, text))?;
+    }
     tx.execute("insert into gpu_limit select n, 170 from boot", [])?;
     tx.commit()?;
     Ok(())

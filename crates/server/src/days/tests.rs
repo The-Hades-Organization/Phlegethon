@@ -87,6 +87,40 @@ fn a_missing_sensor_is_null_not_zero() {
 }
 
 #[test]
+fn repeated_kernel_errors_are_one_line_with_first_and_last_time() {
+    let f = fixture(true);
+    let (db, t) = (writer(&f), start(&f, DAY) + 36000);
+    measure(&db, t, 10, 60);
+    let logged = |ts: i64, text: &str| {
+        db.execute("insert into event values(?,'kernel',?)", rusqlite::params![ts, text]).unwrap();
+    };
+    // Noise that an earlier version recorded, before everything else and in number.
+    for i in 0..500 {
+        logged(t - 3000 + i * 5, "pcieport 0000:00:01.1: AER: Corrected error message received from 0000:01:00.0");
+    }
+    logged(t, "nvme nvme0: I/O 5 QID 3 timeout, aborting");
+    logged(t + 60, "NVRM: Xid (PCI:0000:01:00): 79, pid=1, GPU has fallen off the bus.");
+    logged(t + 90, "nvme nvme0: I/O 77 QID 1 timeout, aborting");
+    logged(t + 600, "nvme nvme0: I/O 9 QID 1 timeout, aborting");
+    logged(t + 86400, "Oops: another day");
+    let errors = day(&f.app.real, DAY).unwrap().unwrap().kernel_errors;
+    let brief: Vec<_> =
+        errors.iter().map(|e| (e.count, e.varies, e.corrected, &e.first[11..], &e.last[11..])).collect();
+    assert_eq!(
+        brief,
+        [
+            (3, true, false, "10:00:00", "10:10:00"),
+            (1, false, false, "10:01:00", "10:01:00"),
+            (500, false, true, "09:10:00", "09:51:35"),
+        ]
+    );
+    assert_eq!(errors[0].text, "nvme nvme0: I/O 5 QID 3 timeout, aborting");
+    let spans: Vec<_> = errors[0].intervals.iter().map(|i| (&i.start[11..], &i.end[11..])).collect();
+    assert_eq!(spans, [("10:00:00", "10:01:30"), ("10:10:00", "10:10:00")]);
+    assert!(errors[2].intervals.is_empty());
+}
+
+#[test]
 fn games_are_compared_by_the_minutes_in_focus() {
     let f = fixture(true);
     let db = writer(&f);
@@ -141,6 +175,10 @@ fn closed_days_stay_in_memory_until_the_past_changes() {
     assert_eq!(parse()[0]["usages"][0]["app"], "steam_app_1");
     db.execute("insert into app values('steam_app_1','Some Game')", []).unwrap();
     assert_eq!(parse()[0]["usages"][0]["app"], "Some Game");
+    // So is a kernel error that was read late.
+    assert_eq!(parse()[0]["kernelErrors"].as_array().unwrap().len(), 0);
+    db.execute("insert into event values(?,'kernel','Oops: 0002')", [t]).unwrap();
+    assert_eq!(parse()[0]["kernelErrors"][0]["count"], 1);
     // So is the limit of a small card, which decides what is idle. A larger one changes nothing and evicts nothing.
     let stamp = || stamp(&f.app.real, &db).unwrap();
     let before = stamp();

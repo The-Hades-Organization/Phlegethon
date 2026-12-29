@@ -14,6 +14,7 @@ First version, not released yet.
 - Local panel with days, comparisons, load tests and live readings.
 - Reports of each tab in PDF, CSV and JSON, with the filters in use.
 - Animated background for each tab, and a switch that turns motion off.
+- Kernel errors on the page of the day, on its timeline, in the list of days and in the reports, with the repeats of a message grouped.
 - Simulated week, to see the panel without a history.
 
 ### Fixed

@@ -1,9 +1,12 @@
 //! The continuous history, grouped by local day. Opens the collector's database read-only.
+mod kernel;
+
 use crate::{
     Source,
     judge::{Change, max, mean, round, tenth},
 };
 use anyhow::Context;
+use kernel::KernelError;
 use phlegethon_core::{
     db::{PEAKS, open_reader},
     legacy, time,
@@ -130,13 +133,6 @@ pub struct Outage {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct Event {
-    pub time: String,
-    pub kind: Option<String>,
-    pub detail: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Day {
     pub date: String,
@@ -147,7 +143,7 @@ pub struct Day {
     pub weather: Option<Outdoor>,
     pub usages: Vec<Usage>,
     pub outages: Vec<Outage>,
-    pub events: Vec<Event>,
+    pub kernel_errors: Vec<KernelError>,
 }
 
 // Positions in `Minute`, in the order of `PEAKS`.
@@ -510,12 +506,7 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
             .prepare("select last_seen from boot where ending='abrupt' and last_seen>=? and last_seen<? order by n")?
             .query_map([range.0, range.1], |r| Ok(Outage { time: local(r.get(0)?) }))?
             .collect::<Result<_, _>>()?,
-        events: db
-            .prepare("select ts,kind,detail from event where ts>=? and ts<? order by ts")?
-            .query_map([range.0, range.1], |r| {
-                Ok(Event { time: local(r.get(0)?), kind: r.get(1)?, detail: r.get(2)? })
-            })?
-            .collect::<Result<_, _>>()?,
+        kernel_errors: kernel::errors(db, range, local)?,
     };
     Ok(Some((day, settled)))
 }

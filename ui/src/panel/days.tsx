@@ -37,6 +37,8 @@ import {
   changesPhrase,
   conclude,
   concludeDay,
+  CORRECTED_NOTE,
+  correctedErrors,
   type DayMeasure,
   dayMeasures,
   type DayPair,
@@ -47,6 +49,11 @@ import {
   HOT,
   HOT_NOTE,
   isGame,
+  KERNEL_NOTE,
+  kernelErrors,
+  kernelPhrases,
+  kernelSeal,
+  loggedAt,
   MINUTES_NOTE,
   type Peak,
   peakOf,
@@ -55,10 +62,13 @@ import {
   peaksOf,
   periodRange,
   previousWith,
+  recordsOf,
+  REPEATS_NOTE,
   runsOf,
   sharesOf,
   summarizeDay,
   summarizePeriod,
+  type Tone,
   usageOf,
   usageTime,
   where,
@@ -170,6 +180,9 @@ function PairCell({
     </>
   );
 }
+/** The errors of the kernel on a day whose seal says something else. */
+const AlsoKernel = ({ day, tone }: { day: Day; tone: Tone }) =>
+  kernelSeal(day) && tone !== "kernel" ? <Seal tone="kernel">{kernelSeal(day)}</Seal> : null;
 /** The days of a month behind a line with its totals. */
 function Month({
   month,
@@ -191,6 +204,7 @@ function Month({
   });
   const stopped = tones.filter(tone => tone === "outage").length;
   const hot = tones.filter(tone => tone === "high" || tone === "limit").length;
+  const logged = days.filter(kernelSeal).length;
   return (
     <details open={open} className="pn-month">
       <summary>
@@ -198,6 +212,7 @@ function Month({
         <span>{plural(days.length, "dia", "dias")}</span>
         <span>{plural(stopped, "dia com parada inesperada", "dias com parada inesperada")}</span>
         <span>{plural(hot, "dia com temperatura alta", "dias com temperatura alta")}</span>
+        {logged > 0 && <span>{plural(logged, "dia com erro do kernel", "dias com erro do kernel")}</span>}
       </summary>
       {children}
     </details>
@@ -342,6 +357,9 @@ export function DayList({ days, runs, plan }: Shell) {
                   </span>
                 </a>
                 <Seal tone={conclusion.tone}>{conclusion.seal}</Seal>
+                <span className="pn-also">
+                  <AlsoKernel day={day} tone={conclusion.tone} />
+                </span>
               </th>
               <td className="lin">
                 <ShortTimeline day={day} runs={ownRuns} usage={usage} />
@@ -697,6 +715,7 @@ function hoursOf(day: Day, runs: Run[], measured: Range[]): Range {
     ...measured.flat(),
     ...day.usages.flatMap(usage => usage.intervals.flatMap(i => [minuteOf(i.start), endOf(i)])),
     ...runs.flatMap(run => [minuteOf(run.start), minuteOf(run.end)]),
+    ...kernelErrors(day).flatMap(error => error.intervals.flatMap(i => [minuteOf(i.start), endOf(i)])),
   ].filter(t => t >= 0);
   if (!moments.length) return [0, 1440];
   return [
@@ -774,6 +793,60 @@ function DayRuns({ runs }: { runs: Run[] }) {
     </ul>
   );
 }
+/** What the kernel logged, as it logged it. Each error points at its moments on the chart. */
+function KernelErrors({
+  day,
+  selected,
+  pick,
+}: {
+  day: Day;
+  selected: string;
+  pick: (id: string) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const phrases = kernelPhrases(day);
+  const corrected = correctedErrors(day);
+  if (!phrases.length && !corrected.length) return null;
+  const repeated = kernelErrors(day).some(error => error.varies);
+  return (
+    <section className="pn-kernel">
+      <Head title="Erros do kernel">
+        <Simulated />
+      </Head>
+      {phrases.length > 0 && (
+        <>
+          <Phrases items={all ? phrases : phrases.slice(0, FEW)} sel={selected} pick={pick} />
+          {phrases.length > FEW && (
+            <Button variant="ghost" size="sm" onClick={() => setAll(!all)}>
+              {all ? "Mostrar menos" : `Mais ${plural(phrases.length - FEW, "erro", "erros")}`}
+            </Button>
+          )}
+          <p className="pn-note">
+            {KERNEL_NOTE} {repeated && REPEATS_NOTE}
+          </p>
+        </>
+      )}
+      {corrected.length > 0 && (
+        <details className="pn-corrected">
+          <summary>
+            {`Avisos PCIe corrigidos: ${plural(recordsOf(corrected), "registro antigo", "registros antigos")}`}
+          </summary>
+          <p className="pn-note">{CORRECTED_NOTE}</p>
+          <ul>
+            {corrected.map(error => (
+              <li key={error.text}>
+                <span className="pn-text" data-raw lang="en">
+                  {error.text}
+                </span>
+                <span className="pn-support">{loggedAt(error)}.</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
 /** The minute with the highest reading of the sensor that got closest to its limit. */
 function peakPoint(sensor: Sensor, minutes: Row[], timeOf: (row: Row) => number) {
   const column = `max_${sensor}_c`;
@@ -802,7 +875,7 @@ export function DayPage({ days, runs: allRuns, plan, day }: Shell & { day: Day }
   const conclusion = concludeDay(day, runs);
   const phrases = dayPhrases(day, runs);
   const picked = day.usages.find(usage => usage.app === state.usage);
-  const phrase = phrases.find(p => p.id === selected);
+  const phrase = [...phrases, ...kernelPhrases(day)].find(p => p.id === selected);
   let highlights = picked?.intervals.map(i => ({ from: minuteOf(i.start), to: endOf(i) })) ?? [];
   if (phrase) highlights = phrase.highlight?.spans ?? [];
   if (phrase?.id === "high") {
@@ -846,6 +919,11 @@ export function DayPage({ days, runs: allRuns, plan, day }: Shell & { day: Day }
         extra: concludeDay(d, runsOf(d.date, allRuns)).seal,
       })),
   };
+  const pickPhrase = (id: string) => {
+    select(id);
+    if (id && matchMedia("(max-width: 1079px)").matches)
+      document.getElementById("pn-curve")?.scrollIntoView({ block: "start" });
+  };
   const pickUsage = (usage: string) => {
     select("");
     filter({ usage });
@@ -871,17 +949,10 @@ export function DayPage({ days, runs: allRuns, plan, day }: Shell & { day: Day }
         <div className="pn-left">
           <section>
             <Head title="Como foi o dia" />
-            <Phrases
-              items={phrases}
-              sel={selected}
-              pick={id => {
-                select(id);
-                if (id && matchMedia("(max-width: 1079px)").matches)
-                  document.getElementById("pn-curve")?.scrollIntoView({ block: "start" });
-              }}
-            />
+            <Phrases items={phrases} sel={selected} pick={pickPhrase} />
             <DayRuns runs={runs} />
           </section>
+          <KernelErrors day={day} selected={selected} pick={pickPhrase} />
           <Weighed day={day} selected={state.usage} pick={pickUsage} />
         </div>
         <BorderGlow
@@ -999,6 +1070,7 @@ export function DayPage({ days, runs: allRuns, plan, day }: Shell & { day: Day }
             </Button>
             <DaySteps days={days} day={day} came={came} />
             <Seal tone={conclusion.tone}>{conclusion.seal}</Seal>
+            <AlsoKernel day={day} tone={conclusion.tone} />
           </>
         }
         side={<Peaks {...box} />}

@@ -79,10 +79,10 @@ const weekday = (d: string) => WEEK[new Date(d.slice(0, 10) + "T12:00:00Z").getU
 export const shortDay = (d: string) =>
   `${weekday(d)}${NB}${d.slice(0, 4) === String(new Date().getFullYear()) ? ddmm(d) : ddmmaaaa(d)}`;
 export const clock = (h: string) => h.slice(11, 16);
-const as = (h: string) => `${h.startsWith("01:") ? "à" : "às"} ${h}`;
+export const atHour = (h: string) => `${h.startsWith("01:") ? "à" : "às"} ${h}`;
 export const when = (r: { start: string }) =>
-  `${r.start.slice(0, 4) === String(new Date().getFullYear()) ? ddmm(r.start) : ddmmaaaa(r.start)} ${as(clock(r.start))}`;
-export const fromTo = (i: string, f: string) => `${i.startsWith("01:") ? "da" : "das"} ${i} ${as(f)}`;
+  `${r.start.slice(0, 4) === String(new Date().getFullYear()) ? ddmm(r.start) : ddmmaaaa(r.start)} ${atHour(clock(r.start))}`;
+export const fromTo = (i: string, f: string) => `${i.startsWith("01:") ? "da" : "das"} ${i} ${atHour(f)}`;
 export const addDays = (d: string, n: number) =>
   new Date(Date.parse(d + "T12:00:00Z") + n * 86400e3).toISOString().slice(0, 10);
 /** Unix seconds as "YYYY-MM-DD HH:MM:SS", in the time zone of the viewer, which is the machine's. */
