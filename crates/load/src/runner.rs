@@ -16,6 +16,7 @@ use phlegethon_core::{
     config::Limits,
     lock::TestLock,
     paths::DataDir,
+    power::PowerSource,
     testlog::{self, PHASES, Phase},
     time,
 };
@@ -291,11 +292,12 @@ struct Sample {
     ssd_read_kbs: Option<i64>,
     ssd_written_kbs: Option<i64>,
     gpu_limit_w: Option<f64>,
+    power_source: Option<PowerSource>,
 }
 
 impl Sample {
     /// The error names what is missing. Only what protects nothing may be absent: APU power, RAM in use, disk rates,
-    /// the power limit of the card.
+    /// the power limit of the card, the power source.
     fn from_reading(r: &Reading) -> Result<Self, String> {
         // NaN would turn into 0 and pass every cut-off.
         let whole = |v: Option<f64>| v.filter(|v| v.is_finite()).map(|v| v as i64);
@@ -322,6 +324,7 @@ impl Sample {
                 ssd_read_kbs: r.ssd_read_kbs,
                 ssd_written_kbs: r.ssd_written_kbs,
                 gpu_limit_w: gpu.and_then(|g| g.power_limit_w),
+                power_source: r.power_source,
             });
         }
         let mut missing = Vec::new();
@@ -367,8 +370,12 @@ impl Sample {
         let optional = [self.apu_w, self.ram_mb, self.ssd_read_kbs, self.ssd_written_kbs]
             .map(|v| v.map(|v| v.to_string()).unwrap_or_default())
             .join(",");
+        let source = self.power_source.map(PowerSource::word).unwrap_or_default();
         let limit = self.gpu_limit_w.map(|w| w.to_string()).unwrap_or_default();
-        format!("{},{},{},{watts:?},{},{brake},{optional},{limit}", self.cpu_c, self.ssd_c, self.gpu_c, self.gpu_use)
+        format!(
+            "{},{},{},{watts:?},{},{brake},{optional},{limit},{source}",
+            self.cpu_c, self.ssd_c, self.gpu_c, self.gpu_use
+        )
     }
 }
 

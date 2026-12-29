@@ -13,6 +13,7 @@ use phlegethon_core::{
     db::{self, COLUMNS, CONDITIONS, PEAKS, TENTHS},
     legacy,
     paths::DataDir,
+    power::PowerSource,
 };
 use random::Random;
 use rusqlite::{Connection, params_from_iter};
@@ -130,9 +131,10 @@ impl Week<'_> {
         let stored = |(column, v): (&&str, f64)| if TENTHS.contains(column) { v * 10.0 } else { v }.round() as i64;
         let values = COLUMNS.iter().zip(averages).chain(PEAKS.iter().zip(peaks)).map(stored);
         let marks = ",?".repeat(COLUMNS.len() + PEAKS.len());
-        let limit = GPU_LIMIT * 10;
+        // The simulated machine is a desktop.
+        let (limit, source) = (GPU_LIMIT * 10, PowerSource::NotApplicable.code());
         self.db
-            .prepare_cached(&format!("insert or replace into minute values(?,?,?{marks},{limit},null)"))?
+            .prepare_cached(&format!("insert or replace into minute values(?,?,?{marks},{limit},{source})"))?
             .execute(params_from_iter([ts, self.boots, n].into_iter().chain(values)))?;
         Ok(())
     }

@@ -165,6 +165,77 @@ fn games_are_compared_by_the_minutes_in_focus() {
     assert!(compare(&of(DAY), &of("2026-03-12")).is_empty());
 }
 
+/// Ten idle minutes for each `(CPU, power source)`.
+fn powered_day(f: &Fixture, db: &Connection, date: &str, blocks: &[(i64, Option<i64>)]) -> Day {
+    let t = start(f, date);
+    for (i, (cpu, source)) in (0..).zip(blocks) {
+        measure(db, t + i * 600, 10, *cpu);
+        db.execute("update minute set power_source=? where ts>=? and ts<?", (source, t + i * 600, t + (i + 1) * 600))
+            .unwrap();
+    }
+    focus(db, t, t + 600 * blocks.len() as i64, "editor");
+    day(&f.app.real, date).unwrap().unwrap()
+}
+
+/// Kind, difference, minutes and power source.
+type Compared = (&'static str, f64, (usize, usize), Option<Power>);
+
+fn cpu_of(items: &[Item]) -> Vec<Compared> {
+    items.iter().filter(|i| i.sensor == "cpu").map(|i| (i.kind, i.change.raw, i.minutes, i.power)).collect()
+}
+
+#[test]
+fn a_desktop_keeps_its_comparisons_across_the_old_and_the_new_history() {
+    let f = fixture(true);
+    let db = writer(&f);
+    let old = powered_day(&f, &db, DAY, &[(60, None)]);
+    let older = powered_day(&f, &db, "2026-03-09", &[(60, None)]);
+    // The day of the upgrade has both.
+    let both = powered_day(&f, &db, "2026-03-11", &[(50, None), (50, Some(0))]);
+    let new = powered_day(&f, &db, "2026-03-12", &[(40, Some(0))]);
+    for (a, b, raw, minutes) in
+        [(&older, &old, 0.0, (10, 10)), (&old, &both, -10.0, (10, 20)), (&both, &new, -10.0, (20, 10))]
+    {
+        assert_eq!(cpu_of(&compare(a, b)), [("idle", raw, minutes, None), ("app", raw, minutes, None)]);
+    }
+    let json = serde_json::to_value(&both).unwrap();
+    assert_eq!((&json["power"], &json["idle"]["comparable"]), (&serde_json::Value::Null, &serde_json::json!([null])));
+}
+
+#[test]
+fn battery_and_ac_are_never_compared_with_each_other_nor_with_the_unknown() {
+    let f = fixture(true);
+    let db = writer(&f);
+    let of = |date: &str, blocks: &[(i64, Option<i64>)]| powered_day(&f, &db, date, blocks);
+    let (ac, battery) = (of("2026-03-01", &[(60, Some(1))]), of("2026-03-02", &[(45, Some(2))]));
+    let (unknown, older) = (of("2026-03-03", &[(60, None)]), of("2026-03-04", &[(50, None)]));
+    let changed = of("2026-03-05", &[(60, Some(3))]);
+    for (a, b) in [(&ac, &battery), (&unknown, &ac), (&unknown, &battery), (&unknown, &older), (&changed, &changed)] {
+        assert_eq!(compare(a, b), [], "{} and {}", a.date, b.date);
+    }
+    // A day with both sources is compared with each one by its own minutes, not by the average of all of them.
+    let mixed = of("2026-03-06", &[(62, Some(1)), (41, Some(2)), (41, Some(2))]);
+    assert_eq!(cpu_of(&compare(&ac, &mixed))[0], ("idle", 2.0, (10, 10), Some(Power::Ac)));
+    assert_eq!(cpu_of(&compare(&battery, &mixed))[1], ("app", -4.0, (10, 20), Some(Power::Battery)));
+    // With both on both days, the one with more to compare.
+    let next = of("2026-03-07", &[(70, Some(1)), (40, Some(2)), (40, Some(2))]);
+    assert_eq!(cpu_of(&compare(&mixed, &next))[0], ("idle", -1.0, (20, 20), Some(Power::Battery)));
+    assert_eq!(mixed.power, Some(Powered { ac: 10, battery: 20, ..Powered::default() }));
+    assert_eq!(unknown.power, Some(Powered { unknown: 10, ..Powered::default() }));
+}
+
+#[test]
+fn the_first_battery_ever_seen_reaches_the_days_in_memory() {
+    let f = fixture(false);
+    let db = writer(&f);
+    powered_day(&f, &db, DAY, &[(60, None)]);
+    measure(&db, start(&f, "2026-03-12"), 10, 50);
+    let first = || serde_json::from_str::<serde_json::Value>(&list(&f.app.real).unwrap()).unwrap()[0]["power"].take();
+    assert_eq!(first(), serde_json::Value::Null);
+    db.execute("insert into minute(ts,power_source) values(?,2)", [start(&f, "2026-03-12") + 6000]).unwrap();
+    assert_eq!(first()["unknown"], 10);
+}
+
 #[test]
 fn days_follow_the_configured_timezone() {
     let f = fixture(true);

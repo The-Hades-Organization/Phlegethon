@@ -6,7 +6,7 @@ import BorderGlow from "@/components/BorderGlow";
 import CountUp from "@/components/CountUp";
 import { Button } from "@/components/ui/button";
 import type { Change, Comparison, Day, DayChange, Run } from "@/lib/api";
-import { Hint, OutdoorAir, SensorName, Simulated, UsageName, VerdictTag } from "./pieces";
+import { Hint, OutdoorAir, PowerMark, SensorName, Simulated, UsageName, VerdictTag } from "./pieces";
 import {
   byChange,
   changesPhrase,
@@ -26,6 +26,7 @@ import {
   minutesText,
   NAME,
   num,
+  ON_POWER,
   phaseOf,
   plural,
   type Sensor,
@@ -297,13 +298,14 @@ export function UsageVersus({
   if (!items.length) return null;
   const measured = items.filter(change => sensors.includes(change.sensor));
   const [before, after] = items[0].minutes;
+  const { power } = items[0];
   const usages = [a, b].map(day => day.usages.find(u => u.app === usage));
   const [outsideA, outsideB] = usages.map(u =>
     u?.detection === "process" ? Math.max(0, u.minutes - u.focusMinutes) : 0,
   );
   const side = (day: Day, minutes: number) => ({
     name: shortDay(day.date),
-    sub: `${minutesText(minutes)} ${verb(usage, game)}`,
+    sub: `${minutesText(minutes)} ${verb(usage, game)}${power ? `, ${ON_POWER[power]}` : ""}`,
   });
   return (
     <Versus
@@ -350,6 +352,14 @@ export function RunVersus({
 }) {
   const changes = matching(comparison, SENSORS, only);
   const partial = changes.filter(change => change.partial).map(change => change.phase);
+  const sideOf = (run: Run) => ({
+    name: when(run),
+    sub: (
+      <>
+        {conclude(run).seal} <PowerMark power={run.power} />
+      </>
+    ),
+  });
   return (
     <Versus
       collapse={!only}
@@ -359,8 +369,8 @@ export function RunVersus({
           {only ? phaseOf(only).name : "Todas as fases"} · média no fim da fase
         </span>
       }
-      before={{ name: when(a), sub: conclude(a).seal }}
-      after={{ name: when(b), sub: conclude(b).seal }}
+      before={sideOf(a)}
+      after={sideOf(b)}
       outdoor={comparison.outdoor}
       items={matching(comparison, sensors, only).map(change => ({
         ...change,
@@ -368,7 +378,7 @@ export function RunVersus({
         group: phaseOf(change.phase).name,
         notice: change.partial ? "fase incompleta" : undefined,
       }))}
-      phrase={changes.length ? undefined : nothingToCompare(only)}
+      phrase={changes.length ? undefined : nothingToCompare(only, a, b)}
       footer={comparisonNotes(a, b, comparison, partial, only).map(note => (
         <p key={note} className="pn-note">
           {note}

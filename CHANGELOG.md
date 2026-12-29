@@ -16,6 +16,7 @@ First version, not released yet.
 - Animated background for each tab, and a switch that turns motion off.
 - Kernel errors on the page of the day, on its timeline, in the list of days and in the reports, with the repeats of a message grouped.
 - Simulated week, to see the panel without a history.
+- Power source of laptops, in the history, the tests and the reports. Idle time, apps and tests are compared only on the same source, a test in which it changed gets no conclusion, and the panel and the terminal warn before a test on battery. Nothing changes on a machine without a battery.
 
 ### Changed
 

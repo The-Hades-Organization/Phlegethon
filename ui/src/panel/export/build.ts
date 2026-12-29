@@ -24,6 +24,7 @@ import {
   countVerdicts,
   type DayPair,
   dayMeasures,
+  dayPower,
   explainOpposite,
   HOT_NOTE,
   isGame,
@@ -31,6 +32,7 @@ import {
   kernelErrors,
   matching,
   MINUTES_NOTE,
+  NO_SAME_POWER,
   nothingToCompare,
   outdoorChange,
   outdoorPhrase,
@@ -40,10 +42,14 @@ import {
   phasePeaks,
   phaseSpans,
   type Phrase,
+  POWER_RULE,
+  powerMismatch,
+  powerOfRow,
   recordsOf,
   REPEATS_NOTE,
   RUNS_NOTE,
   runsIntro,
+  runsPower,
   runsOf,
   sharesOf,
   usageTime,
@@ -60,8 +66,10 @@ import {
   minutesText,
   minuteOf,
   NAME,
+  ON_POWER,
   phaseOf,
   plural,
+  POWER_NAME,
   type Sensor,
   SENSORS,
   shortDay,
@@ -104,6 +112,11 @@ import {
 /** What every screen hands over: the filters of the URL, the visible sensors and the words of the opening. */
 type Screen = { state: State; sensors: Sensor[]; title: string; support: string[] };
 const instant = (key: string, name: string, extra = {}) => column(key, name, "instant", extra);
+/** Only on a machine with a battery. */
+const powerColumn = <T,>(read: (row: T) => Cell): [Column, (row: T) => Cell] => [
+  column("power", "Fonte de energia", "text", DATA),
+  read,
+];
 const minutes = (key: string, name: string, extra = {}) =>
   column(key, name, "minutes", { unit: "min", ...extra });
 
@@ -184,6 +197,7 @@ export function daysReport({
     columns.push([number(key, name, unit, decimals), day => clean(read(day))]);
   columns.push(
     [outdoorColumn(), day => day.weather?.mean],
+    ...(days.some(day => day.power) ? [powerColumn(dayPower)] : []),
     [column("change", "Melhorou ou piorou?", "text", { only: "pdf" }), changeText],
     [column("compared_with", "Comparado com", "date", DATA), day => pairOf(day)?.previous.date],
     [
@@ -276,6 +290,7 @@ function daysSection(title: string, blocks: Block[], days: Day[], sensors: Senso
       support: [
         explainOpposite(measured),
         `Antes: ${minutesText(first.minutes[0])} em ${ddmm(a.date)}. Depois: ${minutesText(first.minutes[1])} em ${ddmm(b.date)}.`,
+        first.power && `Os dois ${ON_POWER[first.power]}.`,
         `${outdoorPhrase(outdoorChange(first))}.`,
       ]
         .filter(Boolean)
@@ -295,6 +310,9 @@ function daysSection(title: string, blocks: Block[], days: Day[], sensors: Senso
       [
         [minutes("minutes_before", "Tempo antes", DATA), change => clean(change.minutes[0])],
         [minutes("minutes_after", "Tempo depois", DATA), change => clean(change.minutes[1])],
+        ...(changes.some(change => change.power)
+          ? [powerColumn((change: DayChange) => change.power && POWER_NAME[change.power])]
+          : []),
       ],
     ),
     notes: [
@@ -384,6 +402,7 @@ export function dayReport({
   x,
   peak,
   pairs,
+  apart = [],
   fixed,
   phrases,
   questions,
@@ -399,6 +418,8 @@ export function dayReport({
   x: Range;
   peak?: Chart["peak"];
   pairs: DayPair[];
+  /** Usages that only the power source keeps from being compared. */
+  apart?: string[];
   /** The day chosen to compare with. */
   fixed?: Day;
   phrases: Phrase[];
@@ -451,6 +472,11 @@ export function dayReport({
         sensors,
       ),
     );
+  if (apart.length)
+    sections.push({
+      title: "Sem a mesma fonte de energia, fora da comparação",
+      phrases: [{ text: `${apart.map(usageName).join(", ")}.`, support: POWER_RULE }],
+    });
   sections.push(
     ...errorsSection("kernel_errors", "Erros do kernel", kernelErrors(day), [KERNEL_NOTE, REPEATS_NOTE]),
     ...errorsSection("corrected_pcie_errors", "Avisos PCIe corrigidos", correctedErrors(day), [CORRECTED_NOTE]),
@@ -467,12 +493,14 @@ export function dayReport({
           instant("instant", "Data e hora", DATA),
           column("hour", "Hora", "hour", { only: "pdf" }),
           column("usage", "Na tela", "text", DATA),
+          ...(day.power ? [column("power", "Fonte de energia", "text", DATA)] : []),
           ...columns,
         ],
         rows: rows.map(row => [
           `${day.date} ${hhmm(row.t)}:00`,
           hhmm(row.t),
           (row.note as string | undefined) ?? null,
+          ...(day.power ? [POWER_NAME[powerOfRow(row.power)]] : []),
           ...cells(row),
         ]),
       },
@@ -576,7 +604,7 @@ function phasesSection(
   return {
     title,
     dumbbells: changes.map(change => dumbbellOf(change, phaseOf(change.phase).name)),
-    phrases: changes.length ? [] : [{ text: nothingToCompare(only) }],
+    phrases: changes.length ? [] : [{ text: nothingToCompare(only, a, b) }],
     table: changesTable(
       title,
       only ? changes : byChange(changes),
@@ -636,7 +664,8 @@ export function compareRunsReport({
   const scope = state.phase ? phaseOf(state.phase).name : "Todas as fases";
   const sections = [phasesSection(scope, a, b, comparison, sensors, state.phase)];
   if (overlay?.rows.length) sections.push(overlaySection(a, b, overlay.phase, overlay.rows, sensors));
-  const seal = (run: Run) => `teste de ${when(run)}, ${conclude(run).seal.toLowerCase()}`;
+  const seal = (run: Run) =>
+    `teste de ${when(run)}, ${conclude(run).seal.toLowerCase()}${run.power ? `, ${ON_POWER[run.power]}` : ""}`;
   return report({
     tab: "compare-runs",
     target: `${a.id}_${b.id}`,
@@ -691,6 +720,7 @@ export function runsReport({
     const comparison = before && comparisonTo(before, run);
     return { run, before, changes: comparison ? matching(comparison, sensors, phase) : [] };
   });
+  const onBattery = shown.some(run => run.power);
   const list: Table = {
     id: "tests",
     name: "Todos os testes",
@@ -704,12 +734,14 @@ export function runsReport({
         ? [...temperatureColumns(sensors, 1, { empty: "–" }), column("phase_state", "Fase")]
         : peakColumns(sensors)),
       outdoorColumn(),
+      ...(onBattery ? [column("power", "Fonte de energia")] : []),
       instant("compared_with", "Comparado com", { empty: "primeiro teste", ...DATA }),
       column("change", "Em relação ao anterior", "text", { empty: "nada para comparar" }),
     ],
     rows: newest.map(({ run, before, changes }) => {
       let change = before ? null : "primeiro teste";
       if (changes.length) change = countVerdicts(changes);
+      else if (before && powerMismatch(before, run)) change = NO_SAME_POWER;
       const summary = phaseIn(run, phase);
       return [
         run.start,
@@ -721,6 +753,7 @@ export function runsReport({
           ? [...sensors.map(sensor => summary?.[sensor] ?? null), phaseState(run, phase)]
           : sensors.map(sensor => run.peaks[sensor])),
         run.weather?.temp ?? null,
+        ...(onBattery ? [run.power && POWER_NAME[run.power]] : []),
         before?.start ?? null,
         change,
       ];
@@ -738,7 +771,7 @@ export function runsReport({
       hollow: !!summary && !summary.complete,
     };
   });
-  const sections: Section[] = [{ title: "Todos os testes", table: list, notes: [runsIntro(phase)] }];
+  const sections: Section[] = [{ title: "Todos os testes", table: list, notes: [runsIntro(phase, onBattery)] }];
   if (points.some(point => sensors.some(sensor => point[sensor] != null)))
     sections.push({
       title: seriesTitle,
@@ -758,7 +791,7 @@ export function runsReport({
           phaseState(point.run, charted),
         ]),
       },
-      notes: [RUNS_NOTE],
+      notes: [RUNS_NOTE, runsPower(shown)].filter(text => text != null),
       charts: [
         datesChart(
           seriesTitle,
@@ -800,7 +833,7 @@ export function runsReport({
 }
 
 /* ---------- one test ---------- */
-const samplesTable = (samples: Sample[], sensors: Sensor[]): Table => ({
+const samplesTable = (samples: Sample[], sensors: Sensor[], onBattery: boolean): Table => ({
   id: "samples",
   name: "Leituras",
   every: 10,
@@ -816,6 +849,8 @@ const samplesTable = (samples: Sample[], sensors: Sensor[]): Table => ({
     number("ram_mb", "RAM em uso", "MB", 0, DATA),
     number("ssd_read_kbs", "Leitura do SSD", "kB/s", 0, DATA),
     number("ssd_written_kbs", "Gravação no SSD", "kB/s", 0, DATA),
+    number("gpu_limit_w", "Limite de consumo da GPU", "W", 1, DATA),
+    ...(onBattery ? [column("power", "Fonte de energia", "text", DATA)] : []),
   ],
   rows: samples.map(sample => [
     sample.time,
@@ -829,6 +864,8 @@ const samplesTable = (samples: Sample[], sensors: Sensor[]): Table => ({
     sample.ramMb,
     sample.ssdReadKbs,
     sample.ssdWrittenKbs,
+    sample.gpuLimitW,
+    ...(onBattery ? [POWER_NAME[sample.power ?? "unknown"]] : []),
   ]),
 });
 function phasesTable(run: Run, phases: PlanPhase[], sensors: Sensor[]): Table {
@@ -938,7 +975,7 @@ export function runReport({
       ),
     );
   sections.push(...openQuestions(questions));
-  if (own.length) sections.push({ title: "Leituras", table: samplesTable(own, sensors) });
+  if (own.length) sections.push({ title: "Leituras", table: samplesTable(own, sensors, !!run.power) });
   const filters = [FILTER.phase(state), FILTER.sensor(state)];
   if (!live) filters.push(FILTER.comparedWith(base?.id ?? "", base ? runText(base) : "Não há outro teste"));
   return report({

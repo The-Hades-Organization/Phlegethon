@@ -1,4 +1,5 @@
 use super::*;
+use phlegethon_core::power::PowerSource;
 use phlegethon_sensors::Gpu;
 use rusqlite::{Connection, types::FromSql};
 use std::{fs, path::PathBuf};
@@ -80,20 +81,21 @@ fn a_sample_lands_in_the_right_columns_and_a_missing_sensor_stays_null() {
         ssd_written_kbs: Some(6),
         ram_mb: Some(7),
         swap_mb: Some(8),
+        power_source: Some(PowerSource::Battery),
     };
     c.tick(&r, T0, Instant::now()).unwrap();
     c.store.push(Sample::new(T0 + 5, &Reading::default()));
     c.store.flush(T0 + 5, &mut c.tracker).unwrap();
     let row = |ts: i64| -> Vec<Option<f64>> {
-        fake.db().query_row("select * from v_sample where ts=?", [ts], |r| (2..19).map(|i| r.get(i)).collect()).unwrap()
+        fake.db().query_row("select * from v_sample where ts=?", [ts], |r| (2..20).map(|i| r.get(i)).collect()).unwrap()
     };
     let expected =
-        [59.7, 12.5, 4200.0, 30.1, 51.0, 2.0, 28.1, 3.0, 4.0, f64::NAN, 128.0, 47.9, 5.0, 6.0, 7.0, 8.0, 142.5]
+        [59.7, 12.5, 4200.0, 30.1, 51.0, 2.0, 28.1, 3.0, 4.0, f64::NAN, 128.0, 47.9, 5.0, 6.0, 7.0, 8.0, 142.5, 2.0]
             .map(Some);
     for (i, (got, want)) in row(T0).into_iter().zip(expected).enumerate() {
         assert_eq!(got, want.filter(|w| !w.is_nan()), "column {i}");
     }
-    assert_eq!(row(T0 + 5), [None; 17]);
+    assert_eq!(row(T0 + 5), [None; 18]);
 }
 
 #[test]
@@ -123,6 +125,33 @@ fn each_minute_keeps_the_gpu_limit_that_was_in_force_at_its_peak() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(limits, [(90.0, Some(95.0)), (34.0, Some(35.0)), (60.0, None)]);
+}
+
+#[test]
+fn a_minute_has_a_power_source_only_if_all_of_it_does() {
+    use PowerSource::{Ac, Battery, NotApplicable};
+    let fake = Fake::new();
+    let mut c = fake.collector();
+    let minutes = [
+        ([Some(Ac), Some(Ac)], Some(1)),
+        ([Some(Ac), Some(Battery)], Some(PowerSource::CHANGED)),
+        ([Some(Battery), Some(Battery)], Some(2)),
+        ([Some(Battery), None], None),
+        ([None, None], None),
+        ([Some(NotApplicable), Some(NotApplicable)], Some(0)),
+    ];
+    for (i, (sources, _)) in (0..).zip(&minutes) {
+        for (s, power_source) in (0..).zip(sources) {
+            let reading = Reading { power_source: *power_source, ..idle() };
+            c.store.push(Sample::new(T0 + i * 60 + s * 30, &reading));
+        }
+    }
+    c.store.flush(T0 + 600, &mut c.tracker).unwrap();
+    c.store.summarize(T0 + 600, 1000).unwrap();
+    for (i, (sources, code)) in (0..).zip(minutes) {
+        let sql = format!("select power_source from v_minute where ts={}", T0 + i * 60);
+        assert_eq!(fake.get::<Option<i64>>(&sql), code, "{sources:?}");
+    }
 }
 
 #[test]

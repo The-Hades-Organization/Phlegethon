@@ -1,6 +1,9 @@
 //! Everything that is written to `history.db`.
 use crate::focus::{Tracker, category};
-use phlegethon_core::db::{self, COLUMNS, CONDITIONS, PEAKS};
+use phlegethon_core::{
+    db::{self, COLUMNS, CONDITIONS, PEAKS},
+    power::PowerSource,
+};
 use phlegethon_sensors::Reading;
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use std::{
@@ -47,7 +50,7 @@ impl Sample {
             r.ram_mb,
             r.swap_mb,
             tenths(g.and_then(|g| g.power_limit_w)),
-            None,
+            r.power_source.map(PowerSource::code),
         ];
         Self { ts, values }
     }
@@ -134,6 +137,12 @@ impl Store {
             _ => format!("cast(round(avg({c})) as integer)"),
         });
         let peaks = PEAKS.map(|c| format!("max({c})"));
+        // A minute has a source only if all of its samples do.
+        let power_source = format!(
+            "case when min(power_source)<>max(power_source) then {}
+                  when count(power_source)=count(*) then min(power_source) end",
+            PowerSource::CHANGED
+        );
         let end = now.div_euclid(60) * 60;
         let tx = self.db.transaction()?;
         let last = |tx: &Connection| {
@@ -141,7 +150,7 @@ impl Store {
         };
         tx.execute(
             &format!(
-                "insert or replace into minute select ts/60*60, max(boot), count(*), {}, {}, {GPU_LIMIT}, null
+                "insert or replace into minute select ts/60*60, max(boot), count(*), {}, {}, {GPU_LIMIT}, {power_source}
                  from sample s where ts>=? and ts<? group by ts/60",
                 averages.join(","),
                 peaks.join(",")

@@ -96,16 +96,19 @@ export function StartDialog({
   started: () => void;
 }) {
   const [aware, setAware] = useState(false);
+  const [onBattery, acceptBattery] = useState(false);
   const { error, setError, busy, send } = usePost("start", () => {
     close();
     started();
   });
   const refusal = whyNot(test);
   const game = test?.openGame ? appName(test.openGame) : null;
+  const battery = test?.power === "battery";
   useEffect(() => {
     if (open) setError(null);
   }, [open]);
   useEffect(() => setAware(false), [open, game]);
+  useEffect(() => acceptBattery(false), [open, battery]);
   return (
     <Dialog open={open} onOpenChange={o => !o && close()}>
       <DialogContent className="pn pn-dialog pn-quiet">
@@ -140,6 +143,18 @@ export function StartDialog({
             </span>
           </div>
         )}
+        {battery && !refusal && (
+          <div className="pn-alert">
+            <TriangleAlert aria-hidden />
+            <span>
+              <b>A máquina está na bateria.</b> Nela os limites de CPU e GPU costumam ser menores, e o resultado
+              só pode ser comparado com outros testes na bateria. O teste também gasta muita carga.
+              <SpringCheck checked={onBattery} onChange={acceptBattery}>
+                Iniciar mesmo na bateria
+              </SpringCheck>
+            </span>
+          </div>
+        )}
         {refusal && (
           <p className="pn-alert">
             <TriangleAlert aria-hidden />
@@ -157,7 +172,7 @@ export function StartDialog({
             {refusal ? "Fechar" : "Agora não"}
           </Button>
           <HoldButton
-            disabled={!!refusal || busy || (!!game && !aware)}
+            disabled={!!refusal || busy || (!!game && !aware) || (battery && !onBattery)}
             onHold={send}
             hint="Segure por pouco mais de um segundo para iniciar."
             againHint="Ative de novo para iniciar o teste."

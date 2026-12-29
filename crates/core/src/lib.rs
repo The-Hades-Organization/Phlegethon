@@ -4,5 +4,6 @@ pub mod db;
 pub mod legacy;
 pub mod lock;
 pub mod paths;
+pub mod power;
 pub mod testlog;
 pub mod time;

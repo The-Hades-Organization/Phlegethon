@@ -1,6 +1,7 @@
 import { type ComponentProps, lazy, type ReactNode, Suspense, useState } from "react";
 import {
   AppWindow,
+  BatteryMedium,
   ChartLine,
   Check,
   CircleQuestionMark,
@@ -19,6 +20,7 @@ import {
   MemoryStick,
   Moon,
   OctagonAlert,
+  Plug,
   SquareTerminal,
   Table2,
   TrendingDown,
@@ -32,11 +34,11 @@ import ScrollReveal from "@/components/ScrollReveal";
 import StatusMark from "@/components/StatusMark";
 import WarmTooltip from "@/components/WarmTooltip";
 import { Button } from "@/components/ui/button";
-import { DEMO, type Verdict } from "@/lib/api";
+import { DEMO, type Power, type Verdict } from "@/lib/api";
 import type { Range } from "./axes";
 import { type ChartRow, columnsOf, type Frame, rangeOf, type Series } from "./frames";
 import type { Tone } from "./rules";
-import { EXPLANATION, LIMIT, NAME, num, phaseOf, type Sensor, VERDICT_NAME } from "./text";
+import { EXPLANATION, LIMIT, NAME, num, phaseOf, POWER_NAME, type Sensor, VERDICT_NAME } from "./text";
 import "./components.css";
 
 /* ---------- icons: one concept, one icon ---------- */
@@ -201,6 +203,17 @@ export const OutdoorAir = ({ children }: { children: ReactNode }) => (
     {children}
   </span>
 );
+/** Nothing on a machine without a battery. */
+export function PowerMark({ power }: { power: Power | null }) {
+  if (!power) return null;
+  const I = power === "ac" ? Plug : power === "battery" ? BatteryMedium : CircleQuestionMark;
+  return (
+    <span className="pn-ic pn-power">
+      <I aria-hidden />
+      {POWER_NAME[power]}
+    </span>
+  );
+}
 export const Simulated = () =>
   DEMO ? (
     <span className="pn-simulated">

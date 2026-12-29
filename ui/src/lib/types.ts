@@ -2,18 +2,27 @@
 export type Sensor = "cpu" | "gpu" | "ssd";
 export type Reading = number | null;
 
+/** What fed the machine. "none" = no battery in place. */
+export type PowerSource = "none" | "ac" | "battery";
+/**
+ * The same for a whole test. Where the API answers null, the machine has no battery: it does not apply, there is nothing
+ * to show and nothing is left out of the comparisons.
+ */
+export type Power = PowerSource | "changed" | "unknown";
 export type TestState = {
   allowed: boolean;
   reason?: string;
   running: boolean;
   openGame?: string | null;
+  /** Right now; null = could not be read. */
+  power: PowerSource | null;
   id?: string;
   phase?: string;
 };
 export type Sample = Record<
   Sensor | "gpuW" | "gpuUse" | "apuW" | "ramMb" | "ssdReadKbs" | "ssdWrittenKbs" | "gpuLimitW",
   Reading
-> & { t: number; time: string; phase: string };
+> & { t: number; time: string; phase: string; power: PowerSource | null };
 export type Weather = {
   temp: number;
   humidity: Reading;
@@ -55,6 +64,7 @@ export type Run = {
   skipped: { phase: string; reason: string }[];
   peaks: Record<Sensor | "gpuW", Reading>;
   gpuPower: GpuPower | null;
+  power: Power | null;
 };
 /** Where the test stops, in °C. */
 export type Limits = Record<Sensor, number>;
@@ -89,10 +99,19 @@ export type Comparison = {
   from: string;
   to: string;
   outdoor: number | null;
+  /** False = no phases: the tests did not run on the same power source, or one of them changed it or does not say it. */
+  samePower: boolean;
   phases: { phase: string; partial: boolean; items: Change[] }[];
 };
-/** Only fair pairs: idle with idle, and a program with itself, with at least 5 measured minutes on each day. */
-export type DayChange = Change & { kind: "idle" | "app"; name: string; minutes: [number, number] };
+/** Only fair pairs: idle with idle, and a program with itself, with 5 minutes or more on each day and the same power source. */
+export type DayChange = Change & {
+  kind: "idle" | "app";
+  name: string;
+  minutes: [number, number];
+  power: PowerSource | null;
+};
+/** Power sources with enough minutes to compare. Two days make a pair when they share one; null is one like the others. */
+export type Comparable = (PowerSource | null)[];
 
 export type Metric = { mean: number; p95: number; max: number };
 export type Interval = { start: string; end: string };
@@ -110,6 +129,7 @@ export type Usage = Part & {
   detection: "process" | "focus";
   focused: Part | null;
   background: Part | null;
+  comparable: Comparable;
   intervals: Interval[];
   /** For games these are inside `intervals`. */
   focusIntervals: Interval[];
@@ -132,7 +152,11 @@ export type Day = {
   onMinutes: number;
   metrics: Record<Sensor | "gpuW" | "apuW" | "cpuUse" | "gpuUse" | "ram", Metric | null>;
   gpuPower: GpuPower | null;
-  idle: (Record<Sensor, Reading> & { minutes: number; outdoor: number | null }) | null;
+  /** Minutes on each source; null = a machine without a battery. */
+  power: Record<Power, number> | null;
+  idle:
+    | (Record<Sensor, Reading> & { minutes: number; outdoor: number | null; comparable: Comparable })
+    | null;
   minutesAbove: { cpu80: number; gpu80: number; ssd70: number; ssd83: number };
   weather: { mean: number; max: number } | null;
   usages: Usage[];

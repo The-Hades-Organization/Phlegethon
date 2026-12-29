@@ -1,4 +1,4 @@
-use crate::{Reading, Source, nvml::Nvml};
+use crate::{Reading, Source, nvml::Nvml, power::power_source};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -162,6 +162,7 @@ impl Source for Machine {
             ssd_written_kbs: disk.map(|d| d.1),
             ram_mb,
             swap_mb,
+            power_source: power_source(&self.sys),
         }
     }
 }
@@ -275,6 +276,18 @@ mod tests {
         assert_eq!((r.cpu_c, r.ssd_c, r.apu_w), (Some(59.8), Some(47.9), Some(28.0)));
         assert_eq!((r.cpu_mhz, r.ram_mb, r.swap_mb), (Some(3100), Some(6000), Some(2)));
         assert_eq!((r.gpu, r.cpu_use, r.ssd_read_kbs), (None, None, None));
+    }
+
+    #[test]
+    fn the_power_source_is_read_again_every_time() {
+        use phlegethon_core::power::PowerSource::{Ac, Battery};
+        let tree = Tree::new();
+        tree.put("sys/class/power_supply/BAT0/type", "Battery").put("sys/class/power_supply/AC/type", "Mains");
+        let mut m = tree.machine();
+        for (online, source) in [("1", Ac), ("0", Battery), ("1", Ac)] {
+            tree.put("sys/class/power_supply/AC/online", online);
+            assert_eq!(m.read().power_source, Some(source));
+        }
     }
 
     #[test]

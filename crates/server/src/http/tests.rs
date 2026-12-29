@@ -234,6 +234,23 @@ async fn the_limits_are_the_ones_of_this_machine() {
 }
 
 #[tokio::test]
+async fn the_panel_knows_when_the_machine_is_on_battery() {
+    let mut f = fixture(false);
+    let sys = tempfile::tempdir().unwrap();
+    Arc::get_mut(&mut f.app).unwrap().sys = sys.path().into();
+    let power = async || f.json("/api/test").await["power"].clone();
+    assert_eq!(power().await, serde_json::Value::Null);
+    let supplies = sys.path().join("class/power_supply");
+    std::fs::create_dir_all(&supplies).unwrap();
+    assert_eq!(power().await, "none");
+    std::fs::create_dir(supplies.join("BAT0")).unwrap();
+    for (file, text) in [("type", "Battery"), ("status", "Discharging")] {
+        std::fs::write(supplies.join("BAT0").join(file), text).unwrap();
+    }
+    assert_eq!(power().await, "battery");
+}
+
+#[tokio::test]
 async fn ids_and_dates_cannot_reach_other_files() {
     let f = fixture(false);
     write_log(&f.app.real.data, "20260310-100000", 70);

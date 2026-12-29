@@ -1,5 +1,5 @@
 // Vocabulary of the panel: names, limits, numbers and dates in pt-BR. No rule about verdicts lives here.
-import { DEMO, type Limits, type Run, type Sensor, type Verdict } from "@/lib/api";
+import { DEMO, type Limits, type Power, type Run, type Sensor, type Verdict } from "@/lib/api";
 
 export type { Sensor };
 export const SENSORS: Sensor[] = ["cpu", "gpu", "ssd"];
@@ -12,6 +12,23 @@ export const setLimits = (limits: Limits) => {
 };
 /** Sensors that show up under the filter. Memory has no temperature and no verdict. */
 export const sensorsOf = (s: string): Sensor[] => (SENSORS.includes(s as Sensor) ? [s as Sensor] : SENSORS);
+
+/** In a sentence, after "rodou" or a time. */
+export const ON_POWER: Record<Power, string> = {
+  ac: "na tomada",
+  battery: "na bateria",
+  none: "sem bateria instalada",
+  changed: "com troca de fonte",
+  unknown: "sem registro da fonte",
+};
+/** On its own. */
+export const POWER_NAME: Record<Power, string> = {
+  ac: "Na tomada",
+  battery: "Na bateria",
+  none: "Sem bateria instalada",
+  changed: "A fonte de energia mudou",
+  unknown: "Fonte de energia sem registro",
+};
 
 export const PERIODS: Record<string, string> = {
   7: "Últimos 7 dias",

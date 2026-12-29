@@ -41,6 +41,7 @@ import {
   correctedErrors,
   type DayMeasure,
   dayMeasures,
+  dayPower,
   type DayPair,
   dayPhrases,
   dayQuestions,
@@ -54,7 +55,10 @@ import {
   kernelPhrases,
   kernelSeal,
   loggedAt,
+  makePair,
   MINUTES_NOTE,
+  OTHER_POWER,
+  otherPower,
   type Peak,
   peakOf,
   type PeaksBox,
@@ -62,6 +66,7 @@ import {
   peaksOf,
   periodRange,
   periodWatts,
+  POWER_RULE,
   previousWith,
   recordsOf,
   REPEATS_NOTE,
@@ -83,6 +88,7 @@ import {
   ddmm,
   ddmmaaaa,
   hhmm,
+  list,
   minuteOf,
   minutesText,
   NAME,
@@ -146,10 +152,18 @@ function useCompared(day: Day, days: Day[]) {
   const pairs = useDayPairs(
     usages.flatMap(usage => {
       const previous = fixed ?? previousWith(days, day, usage);
-      return previous && averages(previous, usage) ? [{ day, previous, usage }] : [];
+      return previous && averages(previous, usage) && makePair(previous, day, usage)
+        ? [{ day, previous, usage }]
+        : [];
     }),
   );
-  return { fixed, usages, pairs };
+  // only the power source keeps these from having a pair
+  const apart = usages.filter(usage =>
+    fixed
+      ? !!averages(fixed, usage) && !makePair(fixed, day, usage)
+      : otherPower(days, day, usage),
+  );
+  return { fixed, usages, pairs, apart };
 }
 
 /* ---------- period ---------- */
@@ -247,6 +261,8 @@ export function DayList({ days, runs, plan }: Shell) {
   const pairOf = (day: Day) => pairs[targets.findIndex(target => target.day === day)];
   const fallback = (day: Day) => {
     if (usage && !hasUsage(day, usage)) return "sem este uso";
+    const heaviest = usage || byWeight(day).at(0)?.app;
+    if (comparedDays.includes(day) && heaviest && otherPower(days, day, heaviest)) return OTHER_POWER;
     return comparedDays.includes(day) ? "primeiro dia para comparar" : "abra o dia para ver";
   };
 
@@ -642,6 +658,7 @@ function Compared({
   usages,
   pairs,
   fixed,
+  apart,
 }: { day: Day; days: Day[]; sensors: Sensor[] } & ReturnType<typeof useCompared>) {
   const { state, open } = useNav();
   let empty = "Nenhum dia anterior tem pelo menos 5 minutos do mesmo uso.";
@@ -649,6 +666,9 @@ function Compared({
     empty = `${state.usage ? `${usageName(state.usage)} não tem` : "Nenhum uso tem"} 5 minutos medidos em ${ddmm(day.date)}.`;
   else if (fixed)
     empty = `${ddmm(fixed.date)} e ${ddmm(day.date)} não têm uso em comum com pelo menos 5 minutos medidos.`;
+  const separate =
+    apart.length > 0 &&
+    `${list(apart.map(usageName))}: ${fixed ? `sem a mesma fonte de energia em ${ddmm(fixed.date)}` : OTHER_POWER}. ${POWER_RULE}`;
   return (
     <Section
       title={fixed ? `Comparado com ${ddmm(fixed.date)}` : "Comparado com dias de mesmo uso"}
@@ -698,8 +718,9 @@ function Compared({
           })}
         </div>
       ) : (
-        <p className="pn-empty">{empty}</p>
+        <p className="pn-empty">{separate || empty}</p>
       )}
+      {pairs.length > 0 && separate && <p className="pn-note">{separate}</p>}
     </Section>
   );
 }
@@ -898,7 +919,7 @@ export function DayPage({ days, runs: allRuns, plan, day }: Shell & { day: Day }
     usage => averages(day, usage) && previousWith(days, day, usage),
   );
   const questions = dayQuestions(day, didCompare, days[0]);
-  const support = [summarizeDay(day)];
+  const support = [summarizeDay(day), dayPower(day)].filter(text => text != null);
   const box = peaksBox("Máximas do dia", sensors, { ...peaksOf(day), ...wattsOf(day.gpuPower) });
 
   const [came] = useState(step?.to === day.date ? step : null);
@@ -1044,6 +1065,7 @@ export function DayPage({ days, runs: allRuns, plan, day }: Shell & { day: Day }
               x,
               peak,
               pairs: compared.pairs,
+              apart: compared.apart,
               fixed: compared.fixed,
               phrases,
               questions,
@@ -1057,7 +1079,9 @@ export function DayPage({ days, runs: allRuns, plan, day }: Shell & { day: Day }
       </FilterBar>
       <Opening
         title={conclusion.title}
-        summary={<p>{support[0]}</p>}
+        summary={support.map(text => (
+          <p key={text}>{text}</p>
+        ))}
         top={
           <>
             <Button

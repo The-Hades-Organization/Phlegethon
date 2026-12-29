@@ -1,8 +1,12 @@
-//! Read-only sensors: hwmon, `/proc` and NVML. Nothing here needs root or changes a setting.
+//! Read-only sensors: hwmon, `/proc`, the power supplies and NVML. Nothing here needs root or changes a setting.
 mod machine;
 mod nvml;
+mod power;
 
 pub use machine::Machine;
+pub use power::power_source;
+
+use phlegethon_core::power::PowerSource;
 
 /// NVML clock-event reason: the board asked the GPU to slow down because of power.
 pub const HW_POWER_BRAKE: u64 = 0x80;
@@ -20,6 +24,7 @@ pub struct Reading {
     pub ssd_written_kbs: Option<i64>,
     pub ram_mb: Option<i64>,
     pub swap_mb: Option<i64>,
+    pub power_source: Option<PowerSource>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

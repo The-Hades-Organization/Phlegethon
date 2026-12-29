@@ -174,6 +174,7 @@ const COMPONENTS: { id: Sensor | "ram"; name: string; measures: Measure[] }[] = 
 export const componentsOf = (sensor: string) => COMPONENTS.filter(c => !sensor || sensor === c.id);
 export const chartRow = (row: Row, t: number): ChartRow => ({
   t,
+  power: row.power_source,
   ...Object.fromEntries(Object.keys(COLUMN).map(key => [key, readValue(row, key)])),
 });
 

@@ -6,9 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 repository.workspace = true
-description = "Read-only hwmon, /proc and NVML sensors"
+description = "Read-only hwmon, /proc, power supply and NVML sensors"
 
 [dependencies]
+phlegethon-core.workspace = true
 libloading.workspace = true
 
 [dev-dependencies]
