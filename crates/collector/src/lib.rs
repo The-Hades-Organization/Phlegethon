@@ -79,6 +79,22 @@ struct Collector {
     flush: Every,
     games: Every,
     upkeep: Every,
+    first_minute: FirstMinute,
+}
+
+/// The first upkeep of a run finds none of its minutes complete, and the next one may be 5 min away. This asks for one
+/// as soon as the first minute is over, so that a new day does not take that long to appear.
+#[derive(Clone, Copy, PartialEq)]
+enum FirstMinute {
+    NotStarted,
+    Measuring(i64),
+    Summarized,
+}
+
+impl FirstMinute {
+    const fn is_over(self, ts: i64) -> bool {
+        matches!(self, Self::Measuring(minute) if ts.div_euclid(60) > minute)
+    }
 }
 
 impl Collector {
@@ -98,6 +114,7 @@ impl Collector {
             flush: Every::new(FLUSH_EVERY),
             games: Every::new(GAMES_EVERY),
             upkeep: Every::new(UPKEEP_EVERY),
+            first_minute: FirstMinute::NotStarted,
         })
     }
 
@@ -128,7 +145,13 @@ impl Collector {
         self.store.push(Sample::new(ts, reading));
         self.follow_focus(ts);
         self.loaded = is_loaded(reading);
-        if self.loaded || self.flush.due(now) {
+        if self.first_minute == FirstMinute::NotStarted {
+            self.first_minute = FirstMinute::Measuring(ts.div_euclid(60));
+        }
+        let first_minute_over = self.first_minute.is_over(ts);
+        let upkeep = first_minute_over || self.upkeep.due(now);
+        // A minute is summarized only once, so its last samples must be in the database before that.
+        if self.loaded || upkeep || self.flush.due(now) {
             self.store.flush(ts, &mut self.tracker)?;
             self.flush.last = Some(now);
         }
@@ -136,8 +159,11 @@ impl Collector {
             self.games.last = Some(now);
             self.store.games(&self.host.games(ts), ts)?;
         }
-        if self.upkeep.due(now) {
+        if upkeep {
             self.upkeep.last = Some(now);
+            if first_minute_over {
+                self.first_minute = FirstMinute::Summarized;
+            }
             self.upkeep(ts, reading);
         }
         Ok(())

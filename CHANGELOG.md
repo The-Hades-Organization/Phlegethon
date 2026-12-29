@@ -20,3 +20,4 @@ First version, not released yet.
 
 - PCIe errors that the link corrected by itself are no longer recorded as serious kernel errors. Rows recorded before stay.
 - Steam games in other library folders, or in the Flatpak version of Steam, show their names.
+- The first day appears when its first minute ends, instead of up to five minutes later.

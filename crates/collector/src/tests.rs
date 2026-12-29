@@ -149,6 +149,26 @@ fn only_finished_minutes_are_summarized() {
 }
 
 #[test]
+fn the_first_minute_is_summarized_when_it_ends_and_the_next_ones_every_five() {
+    let fake = Fake::new();
+    let (mut c, start) = (fake.collector(), Instant::now());
+    // Starts 32 s into a minute; the last samples of that minute are still in the queue when it ends.
+    let mut minutes = |from: u64, to: u64| {
+        for s in (from..to).step_by(5) {
+            c.tick(&idle(), T0 + 32 + s as i64, start + seconds(s)).unwrap();
+        }
+        (
+            fake.get::<i64>("select count(*) from minute"),
+            fake.get::<Option<i64>>("select max(n) from minute where ts=1800000000"),
+        )
+    };
+    assert_eq!(minutes(0, 30), (0, None));
+    assert_eq!(minutes(30, 35), (1, Some(6)));
+    assert_eq!(minutes(35, 330), (1, Some(6)), "back to one round every 5 min");
+    assert_eq!(minutes(330, 335).0, 6);
+}
+
+#[test]
 fn the_cap_drops_old_samples_but_never_the_last_day_nor_a_summary() {
     let fake = Fake::new();
     let mut c = fake.collector();
