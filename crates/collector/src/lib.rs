@@ -190,7 +190,13 @@ impl Collector {
 
 /// Under load the machine is most likely to go down, so samples get closer and are written at once.
 fn is_loaded(r: &Reading) -> bool {
-    r.gpu.and_then(|g| g.power_w).is_some_and(|w| w > 45.0) || r.cpu_use.is_some_and(|p| p > 50.0)
+    let gpu = r.gpu.is_some_and(|g| g.power_w.is_some_and(|w| w > gpu_loaded_w(g.power_limit_w)));
+    gpu || r.cpu_use.is_some_and(|p| p > 50.0)
+}
+
+/// 45 W, or half the limit of a card that is allowed less than 90 W: a small laptop card never gets to 45 W.
+fn gpu_loaded_w(limit: Option<f64>) -> f64 {
+    limit.filter(|w| *w > 0.0).map_or(45.0, |w| (w / 2.0).min(45.0))
 }
 
 #[cfg(test)]

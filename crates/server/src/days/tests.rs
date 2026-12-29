@@ -56,6 +56,24 @@ fn an_open_game_owns_the_minute_even_behind_another_window() {
 }
 
 #[test]
+fn idle_depends_on_the_limit_of_a_small_card_only() {
+    let f = fixture(true);
+    let (db, t) = (writer(&f), start(&f, DAY));
+    // Ten minutes at 8 W and ten at 29.9 W, with the GPU at 5%.
+    measure(&db, t, 20, 60);
+    db.execute("update minute set gpu_use=5, gpu_w=iif(ts<?,80,299)", [t + 600]).unwrap();
+    let idle = || day(&f.app.real, DAY).unwrap().unwrap().idle.unwrap().minutes;
+    assert_eq!(idle(), 20, "without a known limit");
+    for (limit, expected) in [(35.0, 10), (90.0, 20), (150.0, 20), (450.0, 20), (0.0, 20)] {
+        db.execute("insert or replace into gpu_limit values(1,?)", [limit]).unwrap();
+        assert_eq!(idle(), expected, "{limit} W");
+    }
+    // The limit of another boot does not count.
+    db.execute("update gpu_limit set boot=2, w=35", []).unwrap();
+    assert_eq!(idle(), 20);
+}
+
+#[test]
 fn a_missing_sensor_is_null_not_zero() {
     let f = fixture(true);
     let db = writer(&f);
@@ -123,6 +141,13 @@ fn closed_days_stay_in_memory_until_the_past_changes() {
     assert_eq!(parse()[0]["usages"][0]["app"], "steam_app_1");
     db.execute("insert into app values('steam_app_1','Some Game')", []).unwrap();
     assert_eq!(parse()[0]["usages"][0]["app"], "Some Game");
+    // So is the limit of a small card, which decides what is idle. A larger one changes nothing and evicts nothing.
+    let stamp = || stamp(&f.app.real, &db).unwrap();
+    let before = stamp();
+    db.execute("insert into gpu_limit values(1,150)", []).unwrap();
+    assert_eq!(stamp(), before);
+    db.execute("update gpu_limit set w=35", []).unwrap();
+    assert_ne!(stamp(), before);
 }
 
 #[test]

@@ -128,6 +128,19 @@ fn idle_samples_wait_for_the_commit_and_loaded_ones_do_not() {
 }
 
 #[test]
+fn gpu_load_is_relative_to_the_limit_of_a_small_card() {
+    let loaded = |power_w, power_limit_w| {
+        is_loaded(&Reading { gpu: Some(Gpu { power_w: Some(power_w), power_limit_w, ..Default::default() }), ..idle() })
+    };
+    assert!(loaded(30.0, Some(35.0)));
+    assert!(!loaded(10.0, Some(35.0)));
+    // From 90 W up, without a limit, or with one that makes no sense, the threshold is 45 W.
+    for limit in [Some(90.0), Some(150.0), Some(450.0), Some(0.0), None] {
+        assert_eq!([45.0, 45.1].map(|w| loaded(w, limit)), [false, true], "{limit:?}");
+    }
+}
+
+#[test]
 fn only_finished_minutes_are_summarized() {
     let fake = Fake::new();
     let mut c = fake.collector();
