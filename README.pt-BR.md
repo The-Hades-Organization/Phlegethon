@@ -14,7 +14,7 @@ O Phlegethon guarda o histórico de saúde de um PC com Linux. Ele mede CPU, GPU
 
 É para quem trocou o cooler, limpou o gabinete ou teve um travamento no meio do jogo e quer saber, por medição, se a máquina está mais saudável. Tudo fica na sua máquina.
 
-[Arquitetura](docs/architecture.md) · [Dados](docs/data.md) · [Teste de carga](docs/load-test.md) · [Changelog](CHANGELOG.md)
+[Site](https://phlegethon-hades.vercel.app/pt-br/) · [Arquitetura](docs/architecture.md) · [Dados](docs/data.md) · [Teste de carga](docs/load-test.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
 > Ainda não há release: a instalação é [a partir do código](#instalação). O painel e as mensagens estão só em português do Brasil, e as páginas de `docs/`, em inglês. Leia os [limites](#limites) antes de confiar nele.
@@ -37,7 +37,7 @@ O Phlegethon guarda o histórico de saúde de um PC com Linux. Ele mede CPU, GPU
 
 ## Instalação
 
-Você precisa de Linux com systemd, de Rust e do [Bun](https://bun.sh). O teste de carga também precisa de uma placa NVIDIA com OpenCL.
+Você precisa de Linux com systemd, Git, um compilador C, Rust 1.96 ou mais novo e [Bun](https://bun.sh). A leitura da GPU pede uma placa NVIDIA, e o teste de carga pede também OpenCL.
 
 ```sh
 git clone https://github.com/The-Hades-Organization/Phlegethon.git
@@ -90,8 +90,10 @@ O histórico mostra quais programas você usa e quando. Ele fica em `~/.local/sh
 - **Passar no teste é um bom sinal, não uma garantia.** A carga é moderada, para que testes de meses diferentes possam ser comparados. Um jogo pode exigir mais.
 - **O ar de fora não é a temperatura do quarto**, então a diferença descontada é uma pista.
 - **Usado em uma só máquina até agora:** AMD Ryzen com vídeo integrado, placa NVIDIA, SSD NVMe e CachyOS. Em outro hardware pode faltar um sensor; ele aparece como ausente, não como zero.
+- **A GPU só é lida em placas NVIDIA.** Sem uma, a CPU, o SSD e a memória continuam sendo gravados, mas o teste de carga não roda.
+- **Os erros do kernel dependem de acesso ao journal do sistema.** Se o seu usuário não puder ler o journal, nenhum é gravado. Na GPU, só as mensagens do driver da NVIDIA são procuradas.
 - **Sem tensões.** Placas-mãe comuns raramente expõem tensões confiáveis no Linux, então um problema na fonte só aparece pelos efeitos.
-- **O programa em foco depende do Hyprland.** Em outro ambiente, só os jogos da Steam são separados, porque são detectados pelo processo. Jogos de outras lojas contam apenas enquanto estão em foco.
+- **O programa em foco depende do Hyprland.** Em outro ambiente, só os jogos da Steam são separados, porque são detectados pelo processo. Jogos de outras lojas contam apenas enquanto estão em foco. Comparar o mesmo jogo entre dias usa os minutos em foco, então também pede Hyprland.
 
 ## Documentação
 

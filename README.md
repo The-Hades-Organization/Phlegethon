@@ -14,7 +14,7 @@ Phlegethon keeps a health record of a Linux PC. It measures CPU, GPU, SSD and me
 
 It is for someone who changed a cooler, cleaned the case or had a freeze in the middle of a game, and wants to know from measurements whether the machine is healthier. Everything stays on your machine.
 
-[Architecture](docs/architecture.md) · [Data](docs/data.md) · [Load test](docs/load-test.md) · [Changelog](CHANGELOG.md)
+[Website](https://phlegethon-hades.vercel.app/) · [Architecture](docs/architecture.md) · [Data](docs/data.md) · [Load test](docs/load-test.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
 > There is no release yet: you [build it from source](#install). The panel and the messages are in Brazilian Portuguese only. Read the [limits](#limits) before you rely on it.
@@ -37,7 +37,7 @@ It is for someone who changed a cooler, cleaned the case or had a freeze in the 
 
 ## Install
 
-You need Linux with systemd, Rust and [Bun](https://bun.sh). The load test also needs an NVIDIA card with OpenCL.
+You need Linux with systemd, Git, a C compiler, Rust 1.96 or newer and [Bun](https://bun.sh). GPU readings need an NVIDIA card, and the load test also needs OpenCL.
 
 ```sh
 git clone https://github.com/The-Hades-Organization/Phlegethon.git
@@ -90,8 +90,10 @@ The history shows which programs you use and when. It stays in `~/.local/share/p
 - **Passing the test is a good sign, not a guarantee.** The load is moderate, so that tests from different months can be compared. A game can demand more.
 - **Outdoor temperature is not the temperature of the room**, so the discounted difference is a hint.
 - **Used on one machine so far**: AMD Ryzen with integrated graphics, NVIDIA card, NVMe SSD, CachyOS. On other hardware a sensor may be missing; it then shows as missing, not as zero.
+- **GPU readings are for NVIDIA only.** On a machine without one, the CPU, the SSD and the memory are still recorded, but the load test does not run.
+- **Kernel errors need access to the system journal.** If your user cannot read it, none is recorded. For the GPU, only messages from the NVIDIA driver are looked for.
 - **No voltages.** Consumer boards rarely expose reliable ones on Linux, so a power supply problem appears only by its effects.
-- **Apps in focus need Hyprland.** On another desktop, only Steam games are told apart, because they are detected by process. Games from other launchers count only while in focus.
+- **Apps in focus need Hyprland.** On another desktop, only Steam games are told apart, because they are detected by process. Games from other launchers count only while in focus. Comparing the same game between days uses the minutes in focus, so it needs Hyprland too.
 
 ## Documentation
 
