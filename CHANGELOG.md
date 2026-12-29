@@ -15,3 +15,7 @@ First version, not released yet.
 - Reports of each tab in PDF, CSV and JSON, with the filters in use.
 - Animated background for each tab, and a switch that turns motion off.
 - Simulated week, to see the panel without a history.
+
+### Fixed
+
+- PCIe errors that the link corrected by itself are no longer recorded as serious kernel errors. Rows recorded before stay.
