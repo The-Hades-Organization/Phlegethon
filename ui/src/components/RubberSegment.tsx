@@ -50,8 +50,9 @@ const FLICK = 110;
 const MAX_VELOCITY = 2000;
 const DEADZONE = 4;
 const SLOP = 10;
-/** Padding of the track, as --rs-inset in components.css. */
+/** Padding of .rs-root and corners of .rs-item, as in components.css. */
 const INSET = 3;
+const RADIUS = 7;
 /** How much of the velocity of a flick is left after each ms. */
 const DECAY = 1 - 0.1 * 0.05 ** 0.75;
 
@@ -103,7 +104,7 @@ export default function RubberSegment({
   useLayoutEffect(() => {
     const paint = () => {
       const right = Math.max(0, inner.get() - edgeRight.get());
-      clipPath.set(`inset(0 ${right}px 0 ${Math.max(0, edgeLeft.get())}px round var(--rs-thumb-radius))`);
+      clipPath.set(`inset(0 ${right}px 0 ${Math.max(0, edgeLeft.get())}px round ${RADIUS}px)`);
     };
     const stops = [edgeLeft, edgeRight, inner].map(edge => edge.on("change", paint));
     return () => stops.forEach(stop => stop());
