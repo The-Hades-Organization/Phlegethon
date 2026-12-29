@@ -12,13 +12,17 @@ What Phlegethon records, where it keeps it and what leaves the machine.
 | RAM and swap in use | `/proc/meminfo` | Same |
 | Boots, and whether each one ended cleanly | Boot id, and whether the collector was told to stop | Each boot |
 | Power limit of the graphics card | NVML | Once each time the collector starts |
-| Serious kernel errors (GPU, disk, filesystem, memory) | `journalctl -k` | When they appear |
-| Steam games that are open: app id, name, start and end | The process that Steam keeps while a game runs, and the Steam library | Every 30 s |
+| Serious kernel errors (GPU, PCIe, disk, filesystem, memory) | `journalctl -k` | When they appear |
+| Steam games that are open: app id, name, start and end | The process that Steam keeps while a game runs, and the manifests in every Steam library folder, Flatpak included | Every 30 s |
 | App in focus: window class, category, start and end | Hyprland's event socket | When the focus changes |
+
+Under load means the CPU above 50%, or the GPU above 45 W. For a graphics card limited to less than 90 W, it is half its limit instead of 45 W. In the panel, an idle minute has no Steam game open, the CPU below 10%, the GPU below 15% and below 30 W, or below a third of the limit for those same cards.
 
 Window titles, visited sites, keys and screen content are never recorded. Hyprland sends the title together with the window class, and the collector drops it before anything else sees it.
 
 A window in focus counts as use even if nobody is at the machine. Only a screensaver is left out. After a suspend or a freeze, the time without readings does not count.
+
+A PCIe error that the link corrected by itself is not recorded. Builds from before this rule did record them, and those rows stay in the history.
 
 A boot that did not end cleanly means that the machine froze, lost power, or that the collector was killed. The data does not tell which.
 

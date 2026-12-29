@@ -160,8 +160,19 @@ const GPU_W: usize = 5;
 const SSD: usize = 6;
 const RAM: usize = 7;
 
+/// Up to this GPU power, a minute may count as idle: 30 W, or a third of the limit of a card that is allowed less than
+/// 90 W. For a card limited to 35 W, 30 W is nearly full load. The collector's threshold for load scales the same way.
+const IDLE_GPU_W: f64 = 30.0;
+const SMALL_CARD_W: f64 = 90.0;
+
+fn idle_gpu_w(limit: Option<f64>) -> f64 {
+    limit.filter(|w| *w > 0.0).map_or(IDLE_GPU_W, |w| (w / 3.0).min(IDLE_GPU_W))
+}
+
 struct Minute {
     ts: i64,
+    /// Power limit of the GPU in the boot of this minute, if the card reported one.
+    gpu_limit_w: Option<f64>,
     mean: [Option<f64>; PEAKS.len()],
     peak: [Option<f64>; PEAKS.len()],
 }
@@ -169,7 +180,8 @@ struct Minute {
 /// Closed days in memory, so that `/api/days` does not read a year of minutes every time.
 #[derive(Default)]
 pub struct Closed {
-    /// What can still change in the past: boots marked as abrupt later, late kernel events, names of games.
+    /// What can still change in the past: boots marked as abrupt later, late kernel events, names of games, the
+    /// limit of a small graphics card.
     stamp: String,
     days: BTreeMap<String, Arc<str>>,
     bytes: usize,
@@ -314,15 +326,18 @@ fn touched(s: &Session) -> impl Iterator<Item = (i64, i64)> {
 
 fn load(db: &Connection, (start, end): (i64, i64)) -> rusqlite::Result<Vec<Minute>> {
     let columns = PEAKS.map(|c| format!("{c},max_{c}")).join(",");
-    db.prepare(&format!("select ts,{columns} from v_minute where ts>=? and ts<? order by ts"))?
-        .query_map([start, end], |r| {
-            let mut m = Minute { ts: r.get(0)?, mean: Default::default(), peak: Default::default() };
-            for i in 0..PEAKS.len() {
-                (m.mean[i], m.peak[i]) = (r.get(1 + 2 * i)?, r.get(2 + 2 * i)?);
-            }
-            Ok(m)
-        })?
-        .collect()
+    db.prepare(&format!(
+        "select ts,w,{columns} from v_minute left join gpu_limit using(boot) where ts>=? and ts<? order by ts"
+    ))?
+    .query_map([start, end], |r| {
+        let mut m =
+            Minute { ts: r.get(0)?, gpu_limit_w: r.get(1)?, mean: Default::default(), peak: Default::default() };
+        for i in 0..PEAKS.len() {
+            (m.mean[i], m.peak[i]) = (r.get(2 + 2 * i)?, r.get(3 + 2 * i)?);
+        }
+        Ok(m)
+    })?
+    .collect()
 }
 
 /// The day, and whether its weather is final.
@@ -454,7 +469,7 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
             !playing.contains(&m.ts)
                 && m.mean[CPU_USE].is_some_and(|x| x < 10.0)
                 && m.mean[GPU_USE].unwrap_or(0.0) < 15.0
-                && m.mean[GPU_W].unwrap_or(0.0) < 30.0
+                && m.mean[GPU_W].unwrap_or(0.0) < idle_gpu_w(m.gpu_limit_w)
         })
         .collect();
     let quiet_mean = |column: usize| mean(quiet.iter().filter_map(|&i| minutes[i].mean[column]));
@@ -509,8 +524,9 @@ fn stamp(source: &Source, db: &Connection) -> anyhow::Result<String> {
     let content: String = db.query_row(
         "select (select count(*)||','||total(last_seen) from boot where ending='abrupt')
              ||';'||(select count(*)||','||total(ts) from event)
-             ||';'||(select coalesce(group_concat(class||'='||coalesce(name,'')),'') from app)",
-        [],
+             ||';'||(select coalesce(group_concat(class||'='||coalesce(name,'')),'') from app)
+             ||';'||(select total(w) from gpu_limit where w<?)",
+        [SMALL_CARD_W],
         |r| r.get(0),
     )?;
     Ok(format!("{};{content}", std::fs::metadata(source.data.database())?.ino()))

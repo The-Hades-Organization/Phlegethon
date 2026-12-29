@@ -84,22 +84,29 @@ function LoadError({ error, ready, retry }: { error: string; ready: boolean; ret
     </div>
   );
 }
-const NoDays = () => (
-  <Opening
-    title="Ainda não há nenhum dia medido."
-    summary={
-      <>
-        <p>
-          O primeiro dia aparece aqui depois de um minuto de medição. Se a máquina está ligada há mais tempo
-          que isso, confira se o serviço phlegethon-collector está rodando.
-        </p>
-        <p>
-          <a href="?demo=1">Ver exemplo com dados simulados</a>
-        </p>
-      </>
-    }
-  />
-);
+/** Asks again sooner than the usual interval, since the first day is about a minute away. */
+function NoDays({ retry }: { retry: () => void }) {
+  useEffect(() => {
+    const timer = setInterval(() => document.hidden || retry(), 10000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <Opening
+      title="Ainda não há nenhum dia medido."
+      summary={
+        <>
+          <p>
+            O primeiro dia aparece aqui depois de um minuto de medição. Se a máquina está ligada há mais tempo
+            que isso, confira se o serviço phlegethon-collector está rodando.
+          </p>
+          <p>
+            <a href="?demo=1">Ver exemplo com dados simulados</a>
+          </p>
+        </>
+      }
+    />
+  );
+}
 
 export default function Panel() {
   const nav = useNavState();
@@ -171,7 +178,7 @@ export default function Panel() {
       const Screen = state.replay ? Replay : RunResult;
       return <Screen key={run.id} {...shell} run={run} />;
     }
-    if (!days.length) return <NoDays />;
+    if (!days.length) return <NoDays retry={measured.retry} />;
     if (state.view === "compare") return <Compare {...shell} plan={ids} />;
     const day = days.find(day => day.date === state.day);
     return day ? (

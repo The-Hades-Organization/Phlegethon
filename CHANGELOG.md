@@ -15,3 +15,10 @@ First version, not released yet.
 - Reports of each tab in PDF, CSV and JSON, with the filters in use.
 - Animated background for each tab, and a switch that turns motion off.
 - Simulated week, to see the panel without a history.
+
+### Fixed
+
+- PCIe errors that the link corrected by itself are no longer recorded as serious kernel errors. Rows recorded before stay.
+- Steam games in other library folders, or in the Flatpak version of Steam, show their names.
+- The first day appears when its first minute ends, instead of up to five minutes later.
+- GPU load is detected on graphics cards limited to less than 90 W, and high power on them no longer counts as idle.

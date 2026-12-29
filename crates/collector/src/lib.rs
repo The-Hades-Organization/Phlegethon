@@ -73,11 +73,28 @@ struct Collector {
     /// Focus changes, when something is watching them.
     focus: Option<Receiver<Change>>,
     tracker: Tracker,
+    names: steam::Names,
     cap_mb: u32,
     loaded: bool,
     flush: Every,
     games: Every,
     upkeep: Every,
+    first_minute: FirstMinute,
+}
+
+/// The first upkeep of a run finds none of its minutes complete, and the next one may be 5 min away. This asks for one
+/// as soon as the first minute is over, so that a new day does not take that long to appear.
+#[derive(Clone, Copy, PartialEq)]
+enum FirstMinute {
+    NotStarted,
+    Measuring(i64),
+    Summarized,
+}
+
+impl FirstMinute {
+    const fn is_over(self, ts: i64) -> bool {
+        matches!(self, Self::Measuring(minute) if ts.div_euclid(60) > minute)
+    }
 }
 
 impl Collector {
@@ -91,11 +108,13 @@ impl Collector {
             host,
             focus: None,
             tracker,
+            names: steam::Names::default(),
             cap_mb,
             loaded: false,
             flush: Every::new(FLUSH_EVERY),
             games: Every::new(GAMES_EVERY),
             upkeep: Every::new(UPKEEP_EVERY),
+            first_minute: FirstMinute::NotStarted,
         })
     }
 
@@ -126,7 +145,13 @@ impl Collector {
         self.store.push(Sample::new(ts, reading));
         self.follow_focus(ts);
         self.loaded = is_loaded(reading);
-        if self.loaded || self.flush.due(now) {
+        if self.first_minute == FirstMinute::NotStarted {
+            self.first_minute = FirstMinute::Measuring(ts.div_euclid(60));
+        }
+        let first_minute_over = self.first_minute.is_over(ts);
+        let upkeep = first_minute_over || self.upkeep.due(now);
+        // A minute is summarized only once, so its last samples must be in the database before that.
+        if self.loaded || upkeep || self.flush.due(now) {
             self.store.flush(ts, &mut self.tracker)?;
             self.flush.last = Some(now);
         }
@@ -134,8 +159,11 @@ impl Collector {
             self.games.last = Some(now);
             self.store.games(&self.host.games(ts), ts)?;
         }
-        if self.upkeep.due(now) {
+        if upkeep {
             self.upkeep.last = Some(now);
+            if first_minute_over {
+                self.first_minute = FirstMinute::Summarized;
+            }
             self.upkeep(ts, reading);
         }
         Ok(())
@@ -152,13 +180,23 @@ impl Collector {
         if let Some(watts) = reading.gpu.and_then(|g| g.power_limit_w) {
             report("GPU limit", self.store.gpu_limit(watts));
         }
-        report("game names", self.store.names(&steam::names(&self.host.steamapps)));
+        let saved = self.store.names(&self.names.changed(&self.host.steam));
+        if saved.is_err() {
+            self.names.forget();
+        }
+        report("game names", saved);
     }
 }
 
 /// Under load the machine is most likely to go down, so samples get closer and are written at once.
 fn is_loaded(r: &Reading) -> bool {
-    r.gpu.and_then(|g| g.power_w).is_some_and(|w| w > 45.0) || r.cpu_use.is_some_and(|p| p > 50.0)
+    let gpu = r.gpu.is_some_and(|g| g.power_w.is_some_and(|w| w > gpu_loaded_w(g.power_limit_w)));
+    gpu || r.cpu_use.is_some_and(|p| p > 50.0)
+}
+
+/// 45 W, or half the limit of a card that is allowed less than 90 W: a small laptop card never gets to 45 W.
+fn gpu_loaded_w(limit: Option<f64>) -> f64 {
+    limit.filter(|w| *w > 0.0).map_or(45.0, |w| (w / 2.0).min(45.0))
 }
 
 #[cfg(test)]
