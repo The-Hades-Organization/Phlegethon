@@ -61,6 +61,7 @@ import {
   peaksBox,
   peaksOf,
   periodRange,
+  periodWatts,
   previousWith,
   recordsOf,
   REPEATS_NOTE,
@@ -71,6 +72,7 @@ import {
   type Tone,
   usageOf,
   usageTime,
+  wattsOf,
   where,
 } from "./rules";
 import { Opening, OpenQuestions, Page, Phrases, UsageSeries } from "./shared";
@@ -264,7 +266,7 @@ export function DayList({ days, runs, plan }: Shell) {
           gpu: peak(day => peakOf(day, "gpu")),
           ssd: peak(day => peakOf(day, "ssd")),
         },
-        watts: peak(day => day.metrics.gpuW?.max ?? null),
+        watts: periodWatts(shown),
       }
     : null;
 
@@ -885,7 +887,7 @@ export function DayPage({ days, runs: allRuns, plan, day }: Shell & { day: Day }
   const closest = byMargin(peaksOf(day), sensors)[0];
   const peak = closest && state.sensor !== "ram" ? peakPoint(closest, minutes, timeOf) : null;
 
-  const frames = framesOf(state.sensor);
+  const frames = framesOf(state.sensor, curve?.rows ?? []);
   const rows = curve?.rows.filter(row => row.cpu !== undefined) ?? [];
   const every = Math.max(1, Math.ceil(rows.length / 150));
   const outside = runs.filter(
@@ -897,7 +899,7 @@ export function DayPage({ days, runs: allRuns, plan, day }: Shell & { day: Day }
   );
   const questions = dayQuestions(day, didCompare, days[0]);
   const support = [summarizeDay(day)];
-  const box = peaksBox("Máximas do dia", sensors, { ...peaksOf(day), gpuW: day.metrics.gpuW?.max ?? null });
+  const box = peaksBox("Máximas do dia", sensors, { ...peaksOf(day), ...wattsOf(day.gpuPower) });
 
   const [came] = useState(step?.to === day.date ? step : null);
   useEffect(

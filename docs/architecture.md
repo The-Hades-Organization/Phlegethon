@@ -23,6 +23,8 @@ sensors ──> test ─────> logs/*.csv ──────┘
 ## Decisions
 
 - **Old data is migrated once, on a copy.** The collector, which is the only writer, migrates a copy of the old database and gives it the new name when it is complete. A crash in the middle leaves the old one whole. Old load-test logs are never rewritten: the reader understands both vocabularies.
+- **The schema has a version.** `crates/core/src/db.rs` upgrades an older history in one transaction, and refuses one from a newer build.
+- **A peak is judged by the limit of its own moment.** The power limit of the GPU is stored with each reading and in the log of each test. A peak whose limit is unknown gets no verdict.
 - **The collector never deletes a summary.** The size cap removes raw samples only, and only those that already became a summary.
 - **A missing sensor is null, never zero.** A zero would lower an average and hide the problem.
 - **Generators are child processes.** The test can kill them whatever they are doing, and the kernel kills them if the test dies.

@@ -1,7 +1,7 @@
 //! Load-test runs, read from their logs. Nothing here changes or deletes a log.
 use crate::{
-    Source,
-    judge::{Change, max, mean, tenth},
+    Source, days,
+    judge::{Change, GpuPower, gpu_power, max, mean, tenth},
     weather,
 };
 use phlegethon_core::{
@@ -44,6 +44,8 @@ pub struct Sample {
     pub ram_mb: Option<f64>,
     pub ssd_read_kbs: Option<f64>,
     pub ssd_written_kbs: Option<f64>,
+    /// Power limit of the GPU in force at this reading.
+    pub gpu_limit_w: Option<f64>,
     #[serde(skip)]
     ts: i64,
 }
@@ -119,6 +121,7 @@ pub struct Run {
     /// Phases this machine had no room for, with the reason.
     pub skipped: Vec<Skipped>,
     pub peaks: Peaks,
+    pub gpu_power: Option<GpuPower>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -227,6 +230,7 @@ fn parse(text: &str, age: f64, source: &Source) -> Log {
                 ram_mb: number(9),
                 ssd_read_kbs: number(10),
                 ssd_written_kbs: number(11),
+                gpu_limit_w: number(12),
                 ts,
             });
         }
@@ -237,6 +241,20 @@ fn parse(text: &str, age: f64, source: &Source) -> Log {
 /// `(phase, text)` of the events `<word> <phase>: <text>`.
 fn notes<'a>(log: &'a Log, word: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
     log.events.iter().filter_map(move |e| e.text.strip_prefix(word)?.trim_start().split_once(": "))
+}
+
+/// Each reading of the GPU power is judged by the limit of its moment. The older logs do not have it, but the collector
+/// may have been recording it meanwhile.
+fn power(source: &Source, samples: &[Sample]) -> Option<GpuPower> {
+    let recorded = match (samples.first(), samples.last()) {
+        (Some(a), Some(z)) if samples.iter().all(|s| s.gpu_limit_w.is_none()) => {
+            // Without a history, or while it is being converted, the limit is just unknown.
+            days::gpu_limits(source, (a.ts - 60, z.ts)).unwrap_or_default()
+        }
+        _ => Default::default(),
+    };
+    let limit = |s: &Sample| s.gpu_limit_w.or_else(|| recorded.get(&(s.ts.div_euclid(60) * 60)).copied());
+    gpu_power(samples.iter().filter_map(|s| Some((s.gpu_w?, limit(s)))))
 }
 
 pub fn summary(source: &Source, id: &str, log: &Log) -> Option<Run> {
@@ -307,6 +325,7 @@ pub fn summary(source: &Source, id: &str, log: &Log) -> Option<Run> {
             .map(|(phase, why)| Skipped { phase: phase.into(), reason: why.into() })
             .collect(),
         peaks: Peaks { cpu: peak(|s| s.cpu), gpu: peak(|s| s.gpu), ssd: peak(|s| s.ssd), gpu_w: peak(|s| s.gpu_w) },
+        gpu_power: power(source, samples),
     })
 }
 
@@ -400,6 +419,27 @@ mod tests {
         let c = compare(&run, &run);
         assert_eq!(c.phases[0].items.iter().map(|i| i.sensor).collect::<Vec<_>>(), ["cpu"]);
         assert_eq!((c.outdoor, c.phases[0].items[0].change.adjusted), (None, None));
+    }
+
+    #[test]
+    fn the_power_of_a_test_is_judged_by_the_limit_of_each_moment() {
+        let f = fixture(true);
+        let line = |s: i32, w: i32, limit: &str| {
+            format!("2026-12-28 10:00:{s:02},cpu,60,40,50,{w},8,Not Active,30,,,{limit}\n")
+        };
+        let of = |text: String| summary(&f.app.real, "x", &parse(&text, 99.0, &f.app.real)).unwrap().gpu_power.unwrap();
+        // Unplugged halfway: 90 W was within the limit of its moment.
+        let moved = of(line(1, 90, ",95") + &line(2, 34, ",35"));
+        assert_eq!(moved, GpuPower { w: 90.0, limit: Some(95.0), over: None });
+        assert_eq!(of(line(1, 90, ",95") + &line(2, 45, ",35")).over.unwrap().w, 45.0);
+
+        // An older log has no limit: the one of the history counts, and without it there is no verdict.
+        let old = line(1, 90, "");
+        assert_eq!(of(old.clone()), GpuPower { w: 90.0, limit: None, over: None });
+        let ts = time::parse("2026-12-28 10:00:00", &f.app.real.tz).unwrap();
+        let db = phlegethon_core::db::open_writer(&f.app.real.data.database()).unwrap();
+        db.execute("insert into minute(ts,gpu_limit_w) values(?,950)", [ts]).unwrap();
+        assert_eq!(of(old).limit, Some(95.0));
     }
 
     #[test]

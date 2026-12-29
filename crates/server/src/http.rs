@@ -207,12 +207,13 @@ fn stop_test(app: &App) -> Answer {
 }
 
 fn run_list(app: &App, source: &Source, _: &Parameters) -> Answer {
+    days::ready(source)?;
     // Without a place there is no "outside" to talk about.
     let now = app.place.as_ref().and_then(|_| source.weather.at(&[time::now()]).0.pop().flatten());
     let limits = if source.simulated { Limits::default() } else { app.limits };
     json(&serde_json::json!({
         "place": app.place,
-        "limits": { "cpu": limits.cpu_c, "gpu": limits.gpu_c, "ssd": limits.ssd_c, "gpuW": days::gpu_limit(source)? },
+        "limits": { "cpu": limits.cpu_c, "gpu": limits.gpu_c, "ssd": limits.ssd_c },
         "phases": runs::phases(),
         "weatherNow": now,
         "runs": runs::list(source)?,

@@ -1,5 +1,5 @@
 //! Load tests: a synthetic base curve, shifted by the outdoor air and stretched by each test's factors.
-use super::{Week, timestamp, weather::air};
+use super::{GPU_LIMIT, Week, timestamp, weather::air};
 use phlegethon_core::{
     testlog::{self, DONE, HEADER, PHASES},
     time,
@@ -118,7 +118,7 @@ impl LoadTest {
             }
             writeln!(
                 csv,
-                "{time},{},{},{},{},{:.1},{},Not Active,{},{},{},{}",
+                "{time},{},{},{},{},{:.1},{},Not Active,{},{},{},{},{GPU_LIMIT}",
                 s.phase,
                 line.cpu_c,
                 line.ssd_c,

@@ -109,7 +109,14 @@ impl<F: FnMut(usize) -> Reading> Source for Script<F> {
 }
 
 fn cool() -> Reading {
-    let gpu = Gpu { temp_c: 47, use_pct: Some(8), power_w: Some(12.0), reasons: Some(4), ..Gpu::default() };
+    let gpu = Gpu {
+        temp_c: 47,
+        use_pct: Some(8),
+        power_w: Some(12.0),
+        power_limit_w: Some(142.5),
+        reasons: Some(4),
+        ..Gpu::default()
+    };
     Reading {
         cpu_c: Some(52.9),
         ssd_c: Some(41.2),
@@ -231,7 +238,7 @@ fn the_full_test_writes_the_log_the_panel_reads() {
 
     let rows: Vec<&str> = text.lines().skip(1).filter(|l| !l.starts_with('#')).collect();
     assert_eq!(rows.len(), PHASES.iter().map(|p| p.seconds as usize).sum::<usize>());
-    assert_eq!(rows[0].get(19..), Some(",idle,52,41,47,12.0,8,Not Active,19,3900,,120"));
+    assert_eq!(rows[0].get(19..), Some(",idle,52,41,47,12.0,8,Not Active,19,3900,,120,142.5"));
 
     let mut expected = vec!["cpu 4", "gpu 0.5", "gpu 1"];
     // cpu+gpu, then bursts: once at the start and 12 times back on.
@@ -317,7 +324,7 @@ fn the_apu_power_is_optional() {
     let b = Bench::new();
     let out = b.run(loaded(2), |_| Reading { apu_w: None, ..cool() }).unwrap();
     assert_eq!(out.end, End::Done);
-    assert!(fs::read_to_string(out.log).unwrap().contains(",Not Active,,3900,,120\n"));
+    assert!(fs::read_to_string(out.log).unwrap().contains(",Not Active,,3900,,120,142.5\n"));
 }
 
 #[test]

@@ -2,9 +2,10 @@
 //!
 //! The words and the phase names are part of the format. What comes after them is for the person, in Portuguese.
 
-/// The last three columns are missing from the logs older than the RAM and SSD phases.
-pub const HEADER: &str =
-    "time,phase,cpu_C,nvme_C,gpu_C,gpu_W,gpu_use,power_brake,apu_W,ram_MB,ssd_read_kBs,ssd_written_kBs";
+/// New columns go last: the logs from before the RAM and SSD phases end at `apu_W`, and the ones from before the power
+/// limit was recorded end at `ssd_written_kBs`.
+pub const HEADER: &str = "time,phase,cpu_C,nvme_C,gpu_C,gpu_W,gpu_use,power_brake,apu_W,ram_MB,ssd_read_kBs,\
+                          ssd_written_kBs,gpu_limit_W";
 /// First word of the last line, `# DONE | ...`. A log without one stopped with the machine.
 pub const DONE: &str = "DONE";
 pub const ABORTED: &str = "ABORTED";

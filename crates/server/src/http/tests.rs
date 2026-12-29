@@ -228,19 +228,9 @@ async fn the_limits_are_the_ones_of_this_machine() {
     let mut f = fixture(false);
     Arc::get_mut(&mut f.app).unwrap().limits = Limits { cpu_c: 85, gpu_c: 80, ssd_c: 70 };
     let limits = async |path: &str| f.json(path).await["limits"].clone();
-    let own = |w: Option<f64>| serde_json::json!({ "cpu": 85, "gpu": 80, "ssd": 70, "gpuW": w });
-    assert_eq!(limits("/api/runs").await, own(None));
-
-    let db = open_writer(&f.app.real.data.database()).unwrap();
-    db.execute_batch("insert into boot(n,id) values(1,'a'),(2,'b'); insert into gpu_limit values(1,220)").unwrap();
-    // The card of the previous boot may be gone.
-    assert_eq!(limits("/api/runs").await, own(None));
-    db.execute("insert into gpu_limit values(2,142.5)", []).unwrap();
-    assert_eq!(limits("/api/runs").await, own(Some(142.5)));
-
+    assert_eq!(limits("/api/runs").await, serde_json::json!({ "cpu": 85, "gpu": 80, "ssd": 70 }));
     // The simulated tests ran under the default limits.
-    let demo = limits("/api/runs?demo=1").await;
-    assert_eq!(demo, serde_json::json!({ "cpu": 90, "gpu": 90, "ssd": 80, "gpuW": null }));
+    assert_eq!(limits("/api/runs?demo=1").await, serde_json::json!({ "cpu": 90, "gpu": 90, "ssd": 80 }));
 }
 
 #[tokio::test]
@@ -334,6 +324,18 @@ async fn a_history_waiting_for_the_migration_is_not_shown_as_empty() {
     }
     assert_eq!(f.json("/api/days?demo=1").await, serde_json::json!([]));
     assert_eq!(f.json("/api/test").await["openGame"], serde_json::Value::Null);
-    drop(open_writer(&data.database()).unwrap());
+    let db = open_writer(&data.database()).unwrap();
     assert_eq!(f.json("/api/days").await, serde_json::json!([]));
+    // The names are the current ones, but the schema is not.
+    db.execute_batch("pragma user_version=0").unwrap();
+    let (status, body) = f.get("/api/days").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.starts_with("O histórico está sendo convertido"), "{body}");
+    // Nobody converts the simulated week: it is generated again.
+    std::fs::create_dir_all(f.app.demo.data.root()).unwrap();
+    std::fs::copy(data.database(), f.app.demo.data.database()).unwrap();
+    open_writer(&f.app.demo.data.database()).unwrap().execute_batch("pragma user_version=0").unwrap();
+    let (status, body) = f.get("/api/days?demo=1").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("phlegethon demo"), "{body}");
 }

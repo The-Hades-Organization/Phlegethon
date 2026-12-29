@@ -164,22 +164,19 @@ impl Collector {
             if first_minute_over {
                 self.first_minute = FirstMinute::Summarized;
             }
-            self.upkeep(ts, reading);
+            self.upkeep(ts);
         }
         Ok(())
     }
 
     /// The tasks do not depend on each other: a failure in one must not stop the others.
-    fn upkeep(&mut self, ts: i64, reading: &Reading) {
+    fn upkeep(&mut self, ts: i64) {
         let report = |task: &str, result: rusqlite::Result<()>| {
             if let Err(e) = result {
                 eprintln!("{task}: {e}");
             }
         };
         report("summary", self.store.summarize(ts, self.cap_mb));
-        if let Some(watts) = reading.gpu.and_then(|g| g.power_limit_w) {
-            report("GPU limit", self.store.gpu_limit(watts));
-        }
         let saved = self.store.names(&self.names.changed(&self.host.steam));
         if saved.is_err() {
             self.names.forget();

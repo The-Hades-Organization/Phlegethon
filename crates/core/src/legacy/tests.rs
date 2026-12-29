@@ -116,6 +116,35 @@ fn every_row_arrives_and_only_the_known_words_change() {
 }
 
 #[test]
+fn a_portuguese_history_goes_through_both_migrations() {
+    let (dir, data) = history(false);
+    let before = old_rows(&database(&data));
+    migrate(&data).unwrap();
+    assert!(db::outdated(&open(&data.database()).unwrap()).unwrap());
+    let migrated = db::open_writer(&data.database()).unwrap();
+    assert!(!db::outdated(&migrated).unwrap());
+    let fresh = db::open_writer(&dir.path().join("fresh.db")).unwrap();
+    assert_eq!(shape(&migrated), shape(&fresh));
+    let limits: String = migrated
+        .query_row(
+            "select group_concat(boot||'='||w) from (select distinct boot, gpu_limit_w w from v_minute order by boot)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(limits, "1=170.0,2=142.5");
+    // The two new columns come last, so what was there is a prefix.
+    let after = dump(&data.database(), "minute");
+    assert_eq!(after.len(), before[1].len());
+    assert!(after.iter().zip(&before[1]).all(|(new, old)| new.starts_with(old.as_str())));
+    // The next start finds nothing to do, and the file from before is the backup.
+    drop((migrated, fresh));
+    migrate(&data).unwrap();
+    assert_eq!(dump(&data.database(), "minute"), after);
+    assert_eq!(old_rows(&backup_file(&data)), before);
+}
+
+#[test]
 fn a_history_of_the_first_versions_gets_the_tables_it_lacks() {
     let (_dir, data) = history(true);
     migrate(&data).unwrap();

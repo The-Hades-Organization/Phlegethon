@@ -11,7 +11,7 @@ What Phlegethon records, where it keeps it and what leaves the machine.
 | SSD temperature, read and write rates | hwmon, `/proc/diskstats` | Same |
 | RAM and swap in use | `/proc/meminfo` | Same |
 | Boots, and whether each one ended cleanly | Boot id, and whether the collector was told to stop | Each boot |
-| Power limit of the graphics card | NVML | Once each time the collector starts |
+| Power limit in force on the graphics card | NVML | With each reading: on a laptop it moves with the power source |
 | Serious kernel errors (GPU, PCIe, disk, filesystem, memory) | `journalctl -k` | When they appear |
 | Steam games that are open: app id, name, start and end | The process that Steam keeps while a game runs, and the manifests in every Steam library folder, Flatpak included | Every 30 s |
 | App in focus: window class, category, start and end | Hyprland's event socket | When the focus changes |
@@ -52,6 +52,19 @@ Everything is under `~/.local/share/phlegethon`, or `PHLEGETHON_DATA` if you set
 ### Data from an earlier version
 
 Builds from before the current names kept the history in `historico.db`. When the collector starts and finds that file, it migrates a copy of it to `history.db`, checks that every row arrived, and keeps the original as `history.before-migration.db`. That needs free space for one more copy. The panel says that the history is being converted until it is ready. Nothing deletes the original: remove it yourself once the panel shows what you expect.
+
+### Schema versions
+
+`pragma user_version` is the version of the schema, now 1. The collector upgrades an older `history.db` when it starts, in one transaction: if something stops it, the history stays as it was and the next start tries again. Until then the panel says that the history is being converted. A `historico.db` goes through both steps, first the names and then the schema. An older Phlegethon cannot write to an upgraded history.
+
+Version 1 added two columns to `sample` and `minute`:
+
+| Column | Holds |
+|---|---|
+| `gpu_limit_w` | The power limit in force, in tenths of a watt. In `minute`, the one at the reading with the highest power, so that each peak is judged by the limit of its own moment |
+| `power_source` | What fed the machine |
+
+Null means unknown. Version 0 kept one limit for each boot, in the table `gpu_limit`. The upgrade gives that limit to the minutes of the boot and keeps the table as it was. The raw samples that already had a summary stay without it.
 
 ## How much it takes
 

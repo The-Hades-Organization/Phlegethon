@@ -11,7 +11,7 @@ export type TestState = {
   phase?: string;
 };
 export type Sample = Record<
-  Sensor | "gpuW" | "gpuUse" | "apuW" | "ramMb" | "ssdReadKbs" | "ssdWrittenKbs",
+  Sensor | "gpuW" | "gpuUse" | "apuW" | "ramMb" | "ssdReadKbs" | "ssdWrittenKbs" | "gpuLimitW",
   Reading
 > & { t: number; time: string; phase: string };
 export type Weather = {
@@ -19,6 +19,15 @@ export type Weather = {
   humidity: Reading;
   feelsLike: Reading;
   source: "Open-Meteo" | "simulated";
+};
+/**
+ * The highest power of the GPU and the limit in force at that moment; null = unknown. `over` is the reading that went
+ * furthest above its own limit, and how many did.
+ */
+export type GpuPower = {
+  w: number;
+  limit: number | null;
+  over: { w: number; limit: number; count: number } | null;
 };
 export type PhaseSummary = Record<
   Sensor | "gpuW" | "apuW" | "peakCpu" | "peakGpu" | "peakSsd" | "ssdReadKbs" | "ssdWrittenKbs",
@@ -45,9 +54,10 @@ export type Run = {
   /** Phases that did not fit in this machine. */
   skipped: { phase: string; reason: string }[];
   peaks: Record<Sensor | "gpuW", Reading>;
+  gpuPower: GpuPower | null;
 };
-/** Where the test stops, in °C, and the power limit of the GPU in W; null = no card reported it. */
-export type Limits = Record<Sensor, number> & { gpuW: number | null };
+/** Where the test stops, in °C. */
+export type Limits = Record<Sensor, number>;
 export type PlanPhase = [id: string, seconds: number];
 export type RunList = {
   /** null = no place configured: no outdoor air. */
@@ -121,6 +131,7 @@ export type Day = {
   date: string;
   onMinutes: number;
   metrics: Record<Sensor | "gpuW" | "apuW" | "cpuUse" | "gpuUse" | "ram", Metric | null>;
+  gpuPower: GpuPower | null;
   idle: (Record<Sensor, Reading> & { minutes: number; outdoor: number | null }) | null;
   minutesAbove: { cpu80: number; gpu80: number; ssd70: number; ssd83: number };
   weather: { mean: number; max: number } | null;

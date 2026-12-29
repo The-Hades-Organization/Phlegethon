@@ -240,7 +240,7 @@ export function daysReport({
     period: { from: first, to },
     conclusion: { text: title, support },
     filters: [FILTER.period(state, first, to), FILTER.usage(state), FILTER.sensor(state, true)],
-    limits: limits(sensors),
+    limits: limits(sensors, box),
     main: "days",
     peaks: box && reportPeaks(box),
     sections,
@@ -488,7 +488,7 @@ export function dayReport({
       FILTER.sensor(state, true),
       FILTER.comparedWith(fixed?.date ?? "", fixed ? shortDay(fixed.date) : "Último dia com o mesmo uso"),
     ],
-    limits: limits(sensors),
+    limits: limits(sensors, box),
     peaks: reportPeaks(box),
     sections,
     main: rows.length ? "minutes" : "usages",
@@ -907,7 +907,7 @@ export function runReport({
     const spans = phaseSpans(own).map(span => ({ ...span, name: phaseOf(span.phase).brief }));
     const x: Range = phase ? [own[0].t, own.at(-1)!.t] : [0, Math.max(1, samples.at(-1)!.t)];
     const frames = [temperatureFrame(sensors, "Temperaturas")];
-    if (sensors.includes("gpu")) frames.push(gpuPowerFrame());
+    if (sensors.includes("gpu")) frames.push(gpuPowerFrame(own));
     const place = { table: "samples", axis: "test" as const, x, phases: phase ? [] : spans, gap: 15 };
     sections.push({
       title: phase ? `${phaseOf(phase).name}, a cada segundo` : "Do início ao fim",
@@ -947,7 +947,7 @@ export function runReport({
     name: runText(run),
     period: { from: run.start, to: run.end },
     conclusion: { text: title, seal: conclude(run).seal, support },
-    limits: limits(sensors),
+    limits: limits(sensors, box),
     main: own.length ? "samples" : "phases",
     filters,
     peaks: reportPeaks(box),
@@ -985,7 +985,7 @@ export function nowReport({
     period: { from: dateTime(raw[0].ts), to: moment },
     conclusion: { text: title, support },
     filters: [FILTER.sensor(state, true)],
-    limits: limits(sensors),
+    limits: limits(sensors, box),
     peaks: reportPeaks({ ...box, title: "Última leitura" }),
     main: "samples",
     sections: [

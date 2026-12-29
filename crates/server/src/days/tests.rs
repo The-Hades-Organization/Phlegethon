@@ -65,12 +65,12 @@ fn idle_depends_on_the_limit_of_a_small_card_only() {
     let idle = || day(&f.app.real, DAY).unwrap().unwrap().idle.unwrap().minutes;
     assert_eq!(idle(), 20, "without a known limit");
     for (limit, expected) in [(35.0, 10), (90.0, 20), (150.0, 20), (450.0, 20), (0.0, 20)] {
-        db.execute("insert or replace into gpu_limit values(1,?)", [limit]).unwrap();
+        db.execute("update minute set gpu_limit_w=?*10", [limit]).unwrap();
         assert_eq!(idle(), expected, "{limit} W");
     }
-    // The limit of another boot does not count.
-    db.execute("update gpu_limit set boot=2, w=35", []).unwrap();
-    assert_eq!(idle(), 20);
+    // Each minute has its own: a laptop that lowers the limit halfway is judged by the lower one only from there on.
+    db.execute("update minute set gpu_limit_w=iif(ts<?,1500,350)", [t + 900]).unwrap();
+    assert_eq!(idle(), 15);
 }
 
 #[test]
@@ -118,6 +118,32 @@ fn repeated_kernel_errors_are_one_line_with_first_and_last_time() {
     let spans: Vec<_> = errors[0].intervals.iter().map(|i| (&i.start[11..], &i.end[11..])).collect();
     assert_eq!(spans, [("10:00:00", "10:01:30"), ("10:10:00", "10:10:00")]);
     assert!(errors[2].intervals.is_empty());
+}
+
+#[test]
+fn a_peak_is_judged_by_the_gpu_limit_of_its_own_minute() {
+    let f = fixture(true);
+    let db = writer(&f);
+    let t = start(&f, DAY);
+    let gpu = |ts: i64, w: i64, limit: Option<i64>| {
+        db.execute(
+            "insert into minute(ts,boot,gpu_w,max_gpu_w,gpu_limit_w) values(?1,1,?2,?2,?3)",
+            (ts, w * 10, limit),
+        )
+        .unwrap();
+    };
+    gpu(t, 90, Some(950));
+    gpu(t + 60, 35, Some(350));
+    let power = |date: &str| day(&f.app.real, date).unwrap().unwrap().gpu_power;
+    let peak = |over| Some(GpuPower { w: 90.0, limit: Some(95.0), over });
+    // Another boot, on battery, came later. It says nothing about this peak.
+    db.execute("insert into gpu_limit values(1,95),(2,35)", []).unwrap();
+    assert_eq!(power(DAY), peak(None));
+    gpu(t + 120, 50, Some(350));
+    assert_eq!(power(DAY), peak(Some(crate::judge::Over { w: 50.0, limit: 35.0, count: 1 })));
+    let next = start(&f, "2026-03-11");
+    gpu(next, 300, None);
+    assert_eq!(power("2026-03-11"), Some(GpuPower { w: 300.0, limit: None, over: None }));
 }
 
 #[test]
@@ -179,13 +205,6 @@ fn closed_days_stay_in_memory_until_the_past_changes() {
     assert_eq!(parse()[0]["kernelErrors"].as_array().unwrap().len(), 0);
     db.execute("insert into event values(?,'kernel','Oops: 0002')", [t]).unwrap();
     assert_eq!(parse()[0]["kernelErrors"][0]["count"], 1);
-    // So is the limit of a small card, which decides what is idle. A larger one changes nothing and evicts nothing.
-    let stamp = || stamp(&f.app.real, &db).unwrap();
-    let before = stamp();
-    db.execute("insert into gpu_limit values(1,150)", []).unwrap();
-    assert_eq!(stamp(), before);
-    db.execute("update gpu_limit set w=35", []).unwrap();
-    assert_ne!(stamp(), before);
 }
 
 #[test]

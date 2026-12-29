@@ -268,10 +268,16 @@ function Machine({ days, test, ended, start }: Shell) {
   const readings = request.data ?? [];
   const last = readings.at(-1);
   const sensors = sensorsOf(state.sensor);
-  const frames = framesOf(state.sensor);
   const rows = readings.map(row => chartRow(row, minuteOf(dateTime(row.ts))));
+  const frames = framesOf(state.sensor, rows);
   const read = (key: string) => (last ? readValue(last, key) : null);
-  const values = { cpu: read("cpu"), gpu: read("gpu"), ssd: read("ssd"), gpuW: read("gpuW") };
+  const values = {
+    cpu: read("cpu"),
+    gpu: read("gpu"),
+    ssd: read("ssd"),
+    gpuW: read("gpuW"),
+    gpuLimitW: read("gpuLimitW"),
+  };
   const game = !DEMO && test?.openGame ? appName(test.openGame) : null;
 
   const old = !DEMO && !!last && Date.now() / 1000 - last.ts > 60;

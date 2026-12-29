@@ -63,6 +63,7 @@ import {
   runsIntro,
   summarizeRun,
   summarizeRuns,
+  wattsOf,
 } from "./rules";
 import { Arrive, Opening, OpenQuestions, Page, Phrases, Shine } from "./shared";
 import { useNav, useRequest, useRequests } from "./state";
@@ -346,7 +347,7 @@ function Curve({
   const top =
     sensor && data.reduce<Sample | null>((a, b) => ((b[sensor] ?? -1) > (a?.[sensor] ?? -1) ? b : a), null);
   const temperature = temperatureFrame(sensors);
-  const power = gpuPowerFrame();
+  const power = gpuPowerFrame(samples);
   return (
     <ChartOrTable
       key={highlight ? "highlighted" : "plain"}
@@ -383,6 +384,7 @@ function Curve({
             <figure className="pn-frame" data-focus={highlight?.power || undefined}>
               <figcaption>
                 <h3>{power.title}</h3>
+                {power.series.length > 1 && <Legend series={power.series} />}
               </figcaption>
               <Chart
                 data={data}
@@ -470,7 +472,7 @@ export function RunResult({ runs, days, plan, run }: Shell & { run: Run }) {
   const support = [
     compared.error ? "Não deu para comparar agora." : summarizeRun(base, comparison, sensors, phase),
   ];
-  const box = peaksBox("Máximas do teste", sensors, run.peaks);
+  const box = peaksBox("Máximas do teste", sensors, { ...run.peaks, ...wattsOf(run.gpuPower) });
   let reason = null;
   if (!samples)
     reason = detail.error
@@ -631,7 +633,7 @@ export function Progressing({
     ),
   ];
   const temperature = temperatureFrame(sensors);
-  const power = gpuPowerFrame();
+  const power = gpuPowerFrame(samples);
   const readings: [string, number | null | undefined, string][] = [
     ["Uso da GPU", last?.gpuUse, "%"],
     ["Consumo da GPU", last?.gpuW, "W"],
@@ -719,6 +721,7 @@ export function Progressing({
           <figure className="pn-frame">
             <figcaption>
               <h3>{power.title}</h3>
+              {power.series.length > 1 && <Legend series={power.series} />}
             </figcaption>
             <Chart
               data={data}

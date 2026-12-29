@@ -127,7 +127,8 @@ pub fn pending(data: &DataDir) -> bool {
     database(data).exists() && !data.database().exists()
 }
 
-/// Brings the data of an earlier version to the current names. Only for the collector, with its lock held.
+/// Brings the data of an earlier version to the current names. Only for the collector, with its lock held. The result
+/// has the first schema with these names, and `db::open_writer` upgrades it like any other history.
 ///
 /// The old database is never written to: a copy is migrated and takes the new name in one step once it is complete, so
 /// at any moment either the old history or the new one is whole. The old file then stays as a backup.

@@ -4,6 +4,7 @@ import type {
   Comparison,
   Day,
   DayChange,
+  GpuPower,
   Interval,
   KernelError,
   Part,
@@ -27,7 +28,6 @@ import {
   atHour,
   fromTo,
   LIMIT,
-  GPU_W_LIMIT,
   list,
   capitalize,
   minuteOf,
@@ -172,27 +172,50 @@ function marginPhrase(id: string, values: PeakValues, decimals: number, support:
   };
 }
 export type Peak = { v: number | null; when?: string };
+/** The power of the GPU has its own limit at each moment. `over` = the reading that went furthest above its own. */
+export type Watts = Peak & { limit?: number | null; over?: GpuPower["over"] };
+type WattValues = { gpuW: Reading; gpuLimitW?: Reading; gpuOver?: GpuPower["over"] };
+export const wattsOf = (power: GpuPower | null): WattValues => ({
+  gpuW: power?.w ?? null,
+  gpuLimitW: power?.limit ?? null,
+  gpuOver: power?.over ?? null,
+});
+/** The same for several days: the highest peak, and the reading that went furthest above its limit in any of them. */
+export function periodWatts(days: Day[]): Watts {
+  const powers = days.flatMap(day => (day.gpuPower ? [{ ...day.gpuPower, date: day.date }] : []));
+  const top = powers.reduce<(typeof powers)[number] | null>((a, b) => (a && a.w >= b.w ? a : b), null);
+  const excess = (over: GpuPower["over"]) => (over ? over.w - over.limit : 0);
+  const over = powers.map(power => power.over).reduce((a, b) => (excess(b) > excess(a) ? b : a), null);
+  return {
+    v: top?.w ?? null,
+    limit: top?.limit ?? null,
+    over,
+    when: top && days.length > 1 ? `em ${ddmm(top.date)}` : undefined,
+  };
+}
 /** Peaks against the limits, as the screen and the report show them. */
 export type PeaksBox = {
   title: string;
   sensors: Sensor[];
   peaks: Record<Sensor, Peak>;
-  watts: Peak;
+  watts: Watts;
   /** The reading of now: it still has room, instead of having had it. */
   live?: boolean;
 };
 export const peaksBox = (
   title: string,
   sensors: Sensor[],
-  values: PeakValues & { gpuW: Reading } = { cpu: null, gpu: null, ssd: null, gpuW: null },
+  values: PeakValues & WattValues = { cpu: null, gpu: null, ssd: null, gpuW: null },
   live = false,
 ): PeaksBox => ({
   title,
   sensors,
   peaks: { cpu: { v: values.cpu }, gpu: { v: values.gpu }, ssd: { v: values.ssd } },
-  watts: { v: values.gpuW },
+  watts: { v: values.gpuW, limit: values.gpuLimitW, over: values.gpuOver },
   live,
 });
+const overText = ({ w, limit }: NonNullable<GpuPower["over"]>) =>
+  `passou ${num(Math.round(w) - limit, Number.isInteger(limit) ? 0 : 1)}${NB}W do limite de${NB}${brief(limit)}${NB}W`;
 export function peakLines({ sensors, peaks, watts, live }: PeaksBox) {
   const decimals = decimalsOf(SENSORS.map(s => peaks[s].v));
   const line = (
@@ -202,8 +225,9 @@ export function peakLines({ sensors, peaks, watts, live }: PeaksBox) {
     limit: number | null,
     unit: string,
     decimals: number,
+    over?: GpuPower["over"],
   ) => {
-    // the card works at its own power limit: only going over it is a warning, and it compares the number shown
+    // the card works at the power limit in force: only going over it is a warning, and it compares the number shown
     const watt = unit === "W";
     const x = v == null || limit == null ? null : limit - (watt ? Math.round(v) : v);
     const difference = `${num(Math.abs(x ?? 0), decimals)}${NB}${unit}`;
@@ -214,6 +238,8 @@ export function peakLines({ sensors, peaks, watts, live }: PeaksBox) {
       else if (x === 0) text = `chegou ao limite ${of}${NB}${unit}`;
       else text = `passou ${difference} do limite ${of}`;
     }
+    const elsewhere = watt && over && !(x != null && x < 0) ? over : null;
+    if (elsewhere) text = [text, `${overText(elsewhere)} em outro momento`].filter(Boolean).join("; ");
     return {
       sensor,
       name,
@@ -224,12 +250,12 @@ export function peakLines({ sensors, peaks, watts, live }: PeaksBox) {
       decimals,
       text,
       watt,
-      over: x != null && (watt ? x < 0 : x <= 0),
+      over: !!elsewhere || (x != null && (watt ? x < 0 : x <= 0)),
     };
   };
   return [
     ...sensors.map(s => line(s, NAME[s], peaks[s], LIMIT[s], "°C", decimals)),
-    ...(sensors.includes("gpu") ? [line("gpu", "Consumo da GPU", watts, GPU_W_LIMIT, "W", 0)] : []),
+    ...(sensors.includes("gpu") ? [line("gpu", "Consumo da GPU", watts, watts.limit ?? null, "W", 0, watts.over)] : []),
   ];
 }
 const question = (id: string, text: string, support: string, highlight?: Highlight): Phrase => ({
@@ -797,16 +823,16 @@ export function runPhrases(
       support: `${phaseOf(t.phase).name}, ${secondsText(t.duration)}: nenhum sensor subiu 1 °C ou mais nos últimos 3 min.`,
     });
   const w = run.peaks.gpuW;
-  const lw = GPU_W_LIMIT;
-  const overWatts = lw != null && Math.round(w ?? 0) > lw;
+  const lw = run.gpuPower?.limit;
+  const over = run.gpuPower?.over;
   if (w != null)
     out.push({
       id: "gpu-w",
-      tone: overWatts ? "limit" : "ok",
+      tone: over ? "limit" : "ok",
       highlight: { power: true },
-      text: overWatts
-        ? `A GPU consumiu ${num(w, 0)}${NB}W e passou do limite de ${brief(lw!)}${NB}W.`
-        : `A GPU consumiu no máximo ${num(w, 0)}${NB}W.${lw == null ? "" : ` O limite é ${brief(lw)}${NB}W.`}`,
+      text: over
+        ? `A GPU consumiu ${num(over.w, 0)}${NB}W e passou do limite de ${brief(over.limit)}${NB}W em vigor naquele momento.`
+        : `A GPU consumiu no máximo ${num(w, 0)}${NB}W.${lw == null ? "" : ` O limite era ${brief(lw)}${NB}W.`}`,
       support: run.phases.some(summary => summary.phase.includes("gpu"))
         ? undefined
         : "Este teste não chegou às fases que exigem a GPU.",

@@ -7,11 +7,8 @@ export const NAME: Record<Sensor, string> = { cpu: "CPU", gpu: "GPU", ssd: "SSD"
 export const ARTICLE: Record<Sensor, string> = { cpu: "a CPU", gpu: "a GPU", ssd: "o SSD" };
 /** Limits of this machine, from the API; nothing that uses them shows up before `setLimits`. */
 export let LIMIT: Record<Sensor, number> = { cpu: 90, gpu: 90, ssd: 80 };
-/** null = no card reports its power limit: no text and no line about it. */
-export let GPU_W_LIMIT: number | null = null;
-export const setLimits = ({ gpuW, ...temperature }: Limits) => {
-  LIMIT = temperature;
-  GPU_W_LIMIT = gpuW;
+export const setLimits = (limits: Limits) => {
+  LIMIT = limits;
 };
 /** Sensors that show up under the filter. Memory has no temperature and no verdict. */
 export const sensorsOf = (s: string): Sensor[] => (SENSORS.includes(s as Sensor) ? [s as Sensor] : SENSORS);

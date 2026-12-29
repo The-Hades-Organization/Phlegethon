@@ -1,5 +1,4 @@
 use super::*;
-use phlegethon_core::db;
 use phlegethon_sensors::Gpu;
 use rusqlite::{Connection, types::FromSql};
 use std::{fs, path::PathBuf};
@@ -68,7 +67,7 @@ fn a_sample_lands_in_the_right_columns_and_a_missing_sensor_stays_null() {
         mem_mb: Some(4),
         fan_pct: None,
         reasons: Some(0x80),
-        power_limit_w: None,
+        power_limit_w: Some(142.5),
     };
     let r = Reading {
         cpu_c: Some(59.7),
@@ -86,31 +85,44 @@ fn a_sample_lands_in_the_right_columns_and_a_missing_sensor_stays_null() {
     c.store.push(Sample::new(T0 + 5, &Reading::default()));
     c.store.flush(T0 + 5, &mut c.tracker).unwrap();
     let row = |ts: i64| -> Vec<Option<f64>> {
-        fake.db().query_row("select * from v_sample where ts=?", [ts], |r| (2..18).map(|i| r.get(i)).collect()).unwrap()
+        fake.db().query_row("select * from v_sample where ts=?", [ts], |r| (2..19).map(|i| r.get(i)).collect()).unwrap()
     };
     let expected =
-        [59.7, 12.5, 4200.0, 30.1, 51.0, 2.0, 28.1, 3.0, 4.0, f64::NAN, 128.0, 47.9, 5.0, 6.0, 7.0, 8.0].map(Some);
+        [59.7, 12.5, 4200.0, 30.1, 51.0, 2.0, 28.1, 3.0, 4.0, f64::NAN, 128.0, 47.9, 5.0, 6.0, 7.0, 8.0, 142.5]
+            .map(Some);
     for (i, (got, want)) in row(T0).into_iter().zip(expected).enumerate() {
-        assert_eq!(got, want.filter(|w| !w.is_nan()), "{}", db::COLUMNS[i]);
+        assert_eq!(got, want.filter(|w| !w.is_nan()), "column {i}");
     }
-    assert_eq!(row(T0 + 5), [None; 16]);
+    assert_eq!(row(T0 + 5), [None; 17]);
 }
 
 #[test]
-fn the_gpu_limit_belongs_to_the_boot_that_read_it() {
+fn each_minute_keeps_the_gpu_limit_that_was_in_force_at_its_peak() {
     let fake = Fake::new();
-    let limited = |w| Reading { gpu: Some(Gpu { power_limit_w: w, ..Default::default() }), ..idle() };
-    let (mut c, start) = (fake.collector(), Instant::now());
-    c.tick(&idle(), T0, start).unwrap();
-    assert_eq!(fake.get::<i64>("select count(*) from gpu_limit"), 0);
-    for (s, w) in [(300, Some(150.0)), (600, Some(142.5)), (900, None)] {
-        c.tick(&limited(w), T0 + s, start + seconds(s as u64)).unwrap();
-    }
-    assert_eq!(fake.get::<f64>("select w from gpu_limit l join boot b on b.n=l.boot"), 142.5);
-    drop(c);
-    fake.put("proc/sys/kernel/random/boot_id", "boot-b\n");
-    fake.collector().tick(&idle(), T0 + 1200, start).unwrap();
-    assert_eq!(fake.get::<i64>("select count(*) from gpu_limit where boot=(select max(n) from boot)"), 0);
+    let mut c = fake.collector();
+    let mut push = |s: i64, power_w: f64, power_limit_w: Option<f64>| {
+        let gpu = Gpu { power_w: Some(power_w), power_limit_w, ..Default::default() };
+        c.store.push(Sample::new(T0 + s, &Reading { gpu: Some(gpu), ..idle() }));
+    };
+    // Unplugged in the middle of the first minute: 90 W was within the 95 W of that moment.
+    push(0, 90.0, Some(95.0));
+    push(30, 34.0, Some(35.0));
+    push(60, 34.0, Some(35.0));
+    push(90, 30.0, Some(95.0));
+    // The reading of the peak has no limit, so the one of its neighbour does not count.
+    push(120, 60.0, None);
+    push(150, 20.0, Some(35.0));
+    c.store.flush(T0 + 180, &mut c.tracker).unwrap();
+    c.store.summarize(T0 + 180, 1000).unwrap();
+    let limits: Vec<(f64, Option<f64>)> = fake
+        .db()
+        .prepare("select max_gpu_w,gpu_limit_w from v_minute order by ts")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(limits, [(90.0, Some(95.0)), (34.0, Some(35.0)), (60.0, None)]);
 }
 
 #[test]
@@ -189,7 +201,7 @@ fn the_cap_drops_old_samples_but_never_the_last_day_nor_a_summary() {
         fake.db()
             .execute(
                 "with recursive t(ts) as (select ?1 union all select ts+5 from t where ts+5<?2)
-                 insert into sample select ts,1,500,30,4000,300,50,10,300,900,900,40,1,450,90,90,8000,0 from t",
+                 insert into sample select ts,1,500,30,4000,300,50,10,300,900,900,40,1,450,90,90,8000,0,1700,null from t",
                 [from, to],
             )
             .unwrap();

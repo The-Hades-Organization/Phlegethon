@@ -34,6 +34,8 @@ pandas.read_csv(path, sep=";", decimal=",", encoding="utf-8-sig")
 
 `raw` is the measured difference, and `adjusted` is the difference minus the change in outdoor air. `verdict` is one of `better`, `probably-better`, `same`, `probably-worse` and `worse`.
 
+`limits` has the temperature limits and, in a report that shows the peak of the GPU power, the power limit in force at that peak. When the limit moved during a day or a test, the readings have it in the column `gpu_limit_w`.
+
 ## Kernel errors
 
 The report of a day has the table `kernel_errors` in the PDF and the JSON: first and last time, number of records and text. Corrected PCIe errors from older builds go to `corrected_pcie_errors`. See [how repeats are grouped](data.md#kernel-errors).

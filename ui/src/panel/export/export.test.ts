@@ -1,15 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import type { Comparison, Day, DayChange, KernelError, Metric, Run, Sample } from "@/lib/api";
-import { temperatureFrame } from "../frames";
+import { gpuPowerFrame, temperatureFrame } from "../frames";
 import type { State } from "../state";
 import {
   conclude,
   concludeDay,
   dayPhrases,
   kernelPhrases,
+  peakLines,
   peaksBox,
+  periodWatts,
   runPhrases,
   summarizePeriod,
+  wattsOf,
 } from "../rules";
 import { type Sensor, signed } from "../text";
 import {
@@ -58,6 +61,7 @@ const day = (date: string, app: string, gpu: Metric | null = m(50)): Day => ({
     gpuUse: null,
     ram: m(2048, 3000),
   },
+  gpuPower: { w: 105, limit: 170, over: null },
   idle: { minutes: 10, outdoor: null, cpu: 40, gpu: null, ssd: 35 },
   minutesAbove: { cpu80: 1, gpu80: 0, ssd70: 0, ssd83: 0 },
   weather: null,
@@ -240,6 +244,35 @@ describe("model", () => {
     expect(x(91).text).toContain("passou 1");
     expect(x(null).text).toBe("");
   });
+  test("the GPU power goes against the limit of its own moment", () => {
+    const watts = (power: Day["gpuPower"]) =>
+      peakLines(peaksBox("", ["gpu"], { cpu: null, gpu: null, ssd: null, ...wattsOf(power) }))[1];
+    const fine = watts({ w: 90, limit: 95, over: null });
+    expect([fine.over, fine.text]).toEqual([false, "faltaram 5\u00a0W para o limite de\u00a095"]);
+    const unknown = watts({ w: 300, limit: null, over: null });
+    expect([unknown.over, unknown.text]).toEqual([false, ""]);
+    const elsewhere = watts({ w: 90, limit: 95, over: { w: 45, limit: 35, count: 2 } });
+    expect(elsewhere.over).toBe(true);
+    expect(elsewhere.text).toContain("passou 10\u00a0W do limite de\u00a035\u00a0W em outro momento");
+    // The peak of the period keeps the limit of its own day, whatever the last one had.
+    const battery = { ...B, gpuPower: { w: 34, limit: 35, over: null } };
+    expect(periodWatts([{ ...A, gpuPower: { w: 90, limit: 95, over: null } }, battery])).toEqual({
+      v: 90,
+      limit: 95,
+      over: null,
+      when: "em 02/01",
+    });
+  });
+  test("the GPU limit is a line when steady, a curve when it moved, and nothing when unknown", () => {
+    const frame = (...limits: (number | null)[]) =>
+      gpuPowerFrame(limits.map(gpuLimitW => ({ t: 0, gpuW: 30, gpuLimitW })));
+    expect(frame(170, 170).limits).toEqual([{ y: 170, name: "Limite de consumo da GPU" }]);
+    expect(frame(170, 170).series).toHaveLength(1);
+    expect(frame(95, 35).series[1].key).toBe("gpuLimitW");
+    expect(frame(null, 35).limits).toBeUndefined();
+    expect(frame(null, 35).series).toHaveLength(2);
+    expect(frame(null, null).series).toHaveLength(1);
+  });
   test("the time of the report has its offset", () =>
     expect(isoNow().generated).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/));
 });
@@ -275,6 +308,7 @@ const samples: Sample[] = Array.from({ length: 60 }, (_, t) => ({
   ramMb: 3900,
   ssdReadKbs: null,
   ssdWrittenKbs: 0,
+  gpuLimitW: null,
 }));
 const run = (id: string, status: Run["status"] = "done"): Run => ({
   id,
@@ -287,6 +321,7 @@ const run = (id: string, status: Run["status"] = "done"): Run => ({
   lastPhase: "cpu",
   weather: null,
   peaks: { cpu: 70, gpu: null, ssd: 35, gpuW: null },
+  gpuPower: null,
   phases: ["idle", "cpu"].map(phase => ({
     phase,
     n: 30,

@@ -3,12 +3,12 @@ mod kernel;
 
 use crate::{
     Source,
-    judge::{Change, max, mean, round, tenth},
+    judge::{Change, GpuPower, gpu_power, max, mean, round, tenth},
 };
 use anyhow::Context;
 use kernel::KernelError;
 use phlegethon_core::{
-    db::{PEAKS, open_reader},
+    db::{self, PEAKS, open_reader},
     legacy, time,
 };
 use rusqlite::{Connection, OptionalExtension, types::ValueRef};
@@ -24,14 +24,20 @@ use std::{
 
 /// The history is still in the format of an earlier version.
 #[derive(Debug)]
-pub struct Migrating;
+pub enum Migrating {
+    Real,
+    Simulated,
+}
 
 impl std::fmt::Display for Migrating {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(
-            "O histórico está sendo convertido para o formato novo e volta em instantes. Se esta mensagem continuar, \
-             rode: systemctl --user restart phlegethon-collector",
-        )
+        f.write_str(match self {
+            Self::Real => {
+                "O histórico está sendo convertido para o formato novo e volta em instantes. Se esta mensagem \
+                 continuar, rode: systemctl --user restart phlegethon-collector"
+            }
+            Self::Simulated => "A semana simulada é de uma versão anterior. Gere de novo com: phlegethon demo",
+        })
     }
 }
 
@@ -138,6 +144,7 @@ pub struct Day {
     pub date: String,
     pub on_minutes: usize,
     pub metrics: Metrics,
+    pub gpu_power: Option<GpuPower>,
     pub idle: Option<Idle>,
     pub minutes_above: Above,
     pub weather: Option<Outdoor>,
@@ -159,7 +166,6 @@ const RAM: usize = 7;
 /// Up to this GPU power, a minute may count as idle: 30 W, or a third of the limit of a card that is allowed less than
 /// 90 W. For a card limited to 35 W, 30 W is nearly full load. The collector's threshold for load scales the same way.
 const IDLE_GPU_W: f64 = 30.0;
-const SMALL_CARD_W: f64 = 90.0;
 
 fn idle_gpu_w(limit: Option<f64>) -> f64 {
     limit.filter(|w| *w > 0.0).map_or(IDLE_GPU_W, |w| (w / 3.0).min(IDLE_GPU_W))
@@ -167,10 +173,16 @@ fn idle_gpu_w(limit: Option<f64>) -> f64 {
 
 struct Minute {
     ts: i64,
-    /// Power limit of the GPU in the boot of this minute, if the card reported one.
-    gpu_limit_w: Option<f64>,
     mean: [Option<f64>; PEAKS.len()],
     peak: [Option<f64>; PEAKS.len()],
+    /// Power limit of the GPU at the peak of its power.
+    gpu_limit: Option<f64>,
+}
+
+impl Minute {
+    fn highest(&self, column: usize) -> Option<f64> {
+        self.peak[column].or(self.mean[column])
+    }
 }
 
 /// Closed days in memory, so that `/api/days` does not read a year of minutes every time.
@@ -211,10 +223,13 @@ fn open(source: &Source) -> anyhow::Result<Option<Connection>> {
     let file = source.data.database();
     if !file.exists() {
         // Only the collector writes, so it is also the one that migrates.
-        anyhow::ensure!(source.simulated || !legacy::pending(&source.data), Migrating);
+        anyhow::ensure!(source.simulated || !legacy::pending(&source.data), Migrating::Real);
         return Ok(None);
     }
-    Ok(Some(open_reader(&file).with_context(|| file.display().to_string())?))
+    let db = open_reader(&file).with_context(|| file.display().to_string())?;
+    let outdated = if source.simulated { Migrating::Simulated } else { Migrating::Real };
+    anyhow::ensure!(!db::outdated(&db)?, outdated);
+    Ok(Some(db))
 }
 
 /// The last days with at least one measured minute, oldest first. Jumps from day to day through the primary key.
@@ -247,7 +262,7 @@ fn metric(minutes: &[Minute], selected: &[Index], column: usize) -> Option<Metri
     let mut values: Vec<f64> = selected.iter().filter_map(|&i| minutes[i].mean[column]).collect();
     values.sort_unstable_by(f64::total_cmp);
     let p95 = *values.get(values.len().checked_sub(1)?.min((values.len() as f64 * 0.95) as usize))?;
-    let peak = max(selected.iter().filter_map(|&i| minutes[i].peak[column].or(minutes[i].mean[column])))?;
+    let peak = max(selected.iter().filter_map(|&i| minutes[i].highest(column)))?;
     Some(Metric { mean: mean(values)?, p95: tenth(p95), max: tenth(peak) })
 }
 
@@ -322,18 +337,16 @@ fn touched(s: &Session) -> impl Iterator<Item = (i64, i64)> {
 
 fn load(db: &Connection, (start, end): (i64, i64)) -> rusqlite::Result<Vec<Minute>> {
     let columns = PEAKS.map(|c| format!("{c},max_{c}")).join(",");
-    db.prepare(&format!(
-        "select ts,w,{columns} from v_minute left join gpu_limit using(boot) where ts>=? and ts<? order by ts"
-    ))?
-    .query_map([start, end], |r| {
-        let mut m =
-            Minute { ts: r.get(0)?, gpu_limit_w: r.get(1)?, mean: Default::default(), peak: Default::default() };
-        for i in 0..PEAKS.len() {
-            (m.mean[i], m.peak[i]) = (r.get(2 + 2 * i)?, r.get(3 + 2 * i)?);
-        }
-        Ok(m)
-    })?
-    .collect()
+    db.prepare(&format!("select ts,gpu_limit_w,{columns} from v_minute where ts>=? and ts<? order by ts"))?
+        .query_map([start, end], |r| {
+            let mut m =
+                Minute { ts: r.get(0)?, mean: Default::default(), peak: Default::default(), gpu_limit: r.get(1)? };
+            for i in 0..PEAKS.len() {
+                (m.mean[i], m.peak[i]) = (r.get(2 + 2 * i)?, r.get(3 + 2 * i)?);
+            }
+            Ok(m)
+        })?
+        .collect()
 }
 
 /// The day, and whether its weather is final.
@@ -465,7 +478,7 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
             !playing.contains(&m.ts)
                 && m.mean[CPU_USE].is_some_and(|x| x < 10.0)
                 && m.mean[GPU_USE].unwrap_or(0.0) < 15.0
-                && m.mean[GPU_W].unwrap_or(0.0) < idle_gpu_w(m.gpu_limit_w)
+                && m.mean[GPU_W].unwrap_or(0.0) < idle_gpu_w(m.gpu_limit)
         })
         .collect();
     let quiet_mean = |column: usize| mean(quiet.iter().filter_map(|&i| minutes[i].mean[column]));
@@ -485,6 +498,7 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
             gpu_use: whole(GPU_USE),
             ram: whole(RAM),
         },
+        gpu_power: gpu_power(minutes.iter().filter_map(|m| Some((m.highest(GPU_W)?, m.gpu_limit)))),
         idle: (quiet.len() >= 5).then(|| Idle {
             minutes: quiet.len(),
             outdoor: air(&quiet),
@@ -515,9 +529,8 @@ fn stamp(source: &Source, db: &Connection) -> anyhow::Result<String> {
     let content: String = db.query_row(
         "select (select count(*)||','||total(last_seen) from boot where ending='abrupt')
              ||';'||(select count(*)||','||total(ts) from event)
-             ||';'||(select coalesce(group_concat(class||'='||coalesce(name,'')),'') from app)
-             ||';'||(select total(w) from gpu_limit where w<?)",
-        [SMALL_CARD_W],
+             ||';'||(select coalesce(group_concat(class||'='||coalesce(name,'')),'') from app)",
+        [],
         |r| r.get(0),
     )?;
     Ok(format!("{};{content}", std::fs::metadata(source.data.database())?.ino()))
@@ -634,11 +647,16 @@ pub fn detail(source: &Source, date: &str) -> anyhow::Result<Option<Detail>> {
     Ok(Some(Detail { start, day, minutes }))
 }
 
-/// Power limit of the GPU in the last boot, as the collector recorded it.
-pub fn gpu_limit(source: &Source) -> anyhow::Result<Option<f64>> {
-    let Some(db) = open(source)? else { return Ok(None) };
-    let sql = "select w from gpu_limit where boot=(select max(n) from boot)";
-    Ok(db.query_row(sql, [], |r| r.get(0)).optional()?.flatten())
+/// An error while the history is being converted. The tests are judged with what it knows, so they wait for it too.
+pub fn ready(source: &Source) -> anyhow::Result<()> {
+    open(source).map(|_| ())
+}
+
+/// Power limit of the GPU in each minute that the collector saw, by timestamp.
+pub fn gpu_limits(source: &Source, (start, end): (i64, i64)) -> anyhow::Result<HashMap<i64, f64>> {
+    let Some(db) = open(source)? else { return Ok(HashMap::new()) };
+    let sql = "select ts,gpu_limit_w from v_minute where ts>=? and ts<=? and gpu_limit_w is not null";
+    Ok(db.prepare(sql)?.query_map([start, end], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
 }
 
 /// The last raw samples, oldest first. None yet is an empty list: to the panel, `null` is still loading.
