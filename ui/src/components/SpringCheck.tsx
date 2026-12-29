@@ -1,22 +1,20 @@
-'use client';
 // React Bits SpringCheck: the box swells with a spring while the tick is drawn. Changed: no struck-through label (this is a
 // consent, not a done task), colours from CSS, a lucide tick and the panel's motion setting.
 
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { animate, useMotionValue, useMotionValueEvent } from 'motion/react';
-import { useMovimento } from '@/painel/movimento';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { animate, useMotionValue, useMotionValueEvent } from "motion/react";
+import { useMotion } from "@/panel/motion";
 
 interface SpringCheckProps {
   children: ReactNode;
   checked: boolean;
   onChange: (checked: boolean) => void;
-  className?: string;
 }
 
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 
-const SpringCheck = ({ children, checked, onChange, className = '' }: SpringCheckProps) => {
-  const { ativo } = useMovimento();
+const SpringCheck = ({ children, checked, onChange }: SpringCheckProps) => {
+  const { active } = useMotion();
   const t = useMotionValue(checked ? 1 : 0);
   const box = useRef<HTMLSpanElement>(null);
   const fill = useRef<HTMLSpanElement>(null);
@@ -26,22 +24,30 @@ const SpringCheck = ({ children, checked, onChange, className = '' }: SpringChec
     if (fill.current) fill.current.style.transform = `scale(${Math.max(0, value)})`;
     if (tick.current) tick.current.style.strokeDashoffset = String(1 - clamp01((value - 0.26) / 0.74));
   };
-  useMotionValueEvent(t, 'change', write);
+  useMotionValueEvent(t, "change", write);
   useLayoutEffect(() => write(t.get()));
   useEffect(() => {
     const target = checked ? 1 : 0;
-    if (!ativo) {
+    if (!active) {
       t.jump(target);
       return undefined;
     }
-    const move = animate(t, target, { type: 'spring', visualDuration: 0.24, bounce: 0.45 });
+    const move = animate(t, target, { type: "spring", visualDuration: 0.24, bounce: 0.45 });
     return () => move.stop();
-  }, [checked, ativo, t]);
+  }, [checked, active, t]);
   return (
-    <button type="button" role="checkbox" aria-checked={checked} className={`sc-root ${className}`} onClick={() => onChange(!checked)}>
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      className="sc-root"
+      onClick={() => onChange(!checked)}
+    >
       <span ref={box} className="sc-box" aria-hidden="true">
         <span ref={fill} className="sc-fill" />
-        <svg viewBox="0 0 24 24"><path ref={tick} d="m4 12 5 5L20 6" pathLength={1} strokeDasharray={1} /></svg>
+        <svg viewBox="0 0 24 24">
+          <path ref={tick} d="m4 12 5 5L20 6" pathLength={1} strokeDasharray={1} />
+        </svg>
       </span>
       <span>{children}</span>
     </button>

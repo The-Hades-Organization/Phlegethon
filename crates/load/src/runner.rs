@@ -4,7 +4,6 @@ use crate::{
     children::{Children, Launcher},
     clock::Clock,
     disk,
-    lock::TestLock,
     log::Log,
     memory::gigabytes,
     room::Room,
@@ -15,6 +14,7 @@ use anyhow::Context;
 use jiff::tz::TimeZone;
 use phlegethon_core::{
     config::Limits,
+    lock::TestLock,
     paths::DataDir,
     testlog::{self, PHASES, Phase},
     time,
@@ -46,7 +46,7 @@ impl Plan {
         Self { phases: PHASES.to_vec(), threads: usize::try_from(online).unwrap_or(1).max(1) }
     }
     pub fn validation() -> Self {
-        Self { phases: vec![Phase { name: "validacao", seconds: 8, cpu: true, gpu: 0.1, ..Phase::IDLE }], threads: 1 }
+        Self { phases: vec![Phase { name: "validation", seconds: 8, cpu: true, gpu: 0.1, ..Phase::IDLE }], threads: 1 }
     }
 }
 
@@ -137,7 +137,7 @@ impl Test<'_, '_> {
                     continue;
                 }
             };
-            self.mark(&format!("INICIANDO {}", phase.name))?;
+            self.mark(&format!("{} {}", testlog::STARTING, phase.name))?;
             say(&format!("\n== {} ({}s)\n", phase.name, phase.seconds));
             if let Some(bytes) = extra.ram {
                 self.mark(&format!("{} {}: até {} de RAM", testlog::AMOUNT, phase.name, gigabytes(bytes)))?;
@@ -147,9 +147,9 @@ impl Test<'_, '_> {
                 self.mark(&format!("{} {}: arquivo de {file}, até {budget} gravados", testlog::AMOUNT, phase.name))?;
             }
             self.phase(&phase, &extra)?;
-            self.mark(&format!("SOLTANDO {}", phase.name))?;
+            self.mark(&format!("{} {}", testlog::RELEASING, phase.name))?;
             self.load.stop();
-            self.mark(&format!("FIM {}", phase.name))?;
+            self.mark(&format!("{} {}", testlog::END, phase.name))?;
         }
         Ok(())
     }
@@ -185,7 +185,7 @@ impl Test<'_, '_> {
                 return Err(Stop::Abort(reason.into()));
             }
             if phase.toggles && self.since(switched) >= TOGGLE {
-                self.mark(if on { "SOLTANDO carga" } else { "APLICANDO carga" })?;
+                self.mark(&format!("{} load", if on { testlog::RELEASING } else { testlog::APPLYING }))?;
                 if on {
                     self.load.stop()
                 } else {
@@ -357,7 +357,7 @@ impl Sample {
         Peaks { cpu_c: self.cpu_c, gpu_c: self.gpu_c, gpu_w: self.gpu_w }
     }
 
-    /// The columns of `testlog::HEADER` after `hora,fase`. `{:?}` keeps the `.0` that whole watts have in older logs.
+    /// The columns of `testlog::HEADER` after `time,phase`. `{:?}` keeps the `.0` that whole watts have in older logs.
     fn columns(&self) -> String {
         let watts = (self.gpu_w * 100.0).round() / 100.0;
         let brake = if self.power_brake { "Active" } else { "Not Active" };

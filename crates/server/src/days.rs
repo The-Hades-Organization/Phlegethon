@@ -6,7 +6,7 @@ use crate::{
 use anyhow::Context;
 use phlegethon_core::{
     db::{PEAKS, open_reader},
-    time,
+    legacy, time,
 };
 use rusqlite::{Connection, OptionalExtension, types::ValueRef};
 use serde::{
@@ -19,14 +19,29 @@ use std::{
     sync::{Arc, PoisonError},
 };
 
-/// Days in one answer of `/api/dias`.
+/// The history is still in the format of an earlier version.
+#[derive(Debug)]
+pub struct Migrating;
+
+impl std::fmt::Display for Migrating {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(
+            "O histórico está sendo convertido para o formato novo e volta em instantes. Se esta mensagem continuar, \
+             rode: systemctl --user restart phlegethon-collector",
+        )
+    }
+}
+
+impl std::error::Error for Migrating {}
+
+/// Days in one answer of `/api/days`.
 const LIMIT: usize = 400;
 /// Minutes in the shared list are referred to by position.
 type Index = usize;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Metric {
-    pub media: f64,
+    pub mean: f64,
     pub p95: f64,
     pub max: f64,
 }
@@ -35,8 +50,8 @@ pub struct Metric {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Part {
-    pub medidos: usize,
-    pub ar_externo: Option<f64>,
+    pub measured: usize,
+    pub outdoor: Option<f64>,
     pub cpu: Option<Metric>,
     pub gpu: Option<Metric>,
     pub ssd: Option<Metric>,
@@ -45,31 +60,31 @@ pub struct Part {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Interval {
-    pub inicio: String,
-    pub fim: String,
+    pub start: String,
+    pub end: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Detection {
-    Processo,
-    Foco,
+    Process,
+    Focus,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
     pub app: String,
-    pub categoria: Option<String>,
-    pub minutos: f64,
-    pub minutos_foco: f64,
-    pub deteccao: Detection,
-    pub em_foco: Option<Part>,
-    pub segundo_plano: Option<Part>,
+    pub category: Option<String>,
+    pub minutes: f64,
+    pub focus_minutes: f64,
+    pub detection: Detection,
+    pub focused: Option<Part>,
+    pub background: Option<Part>,
     #[serde(flatten)]
     pub total: Part,
-    pub intervalos: Vec<Interval>,
-    pub intervalos_foco: Vec<Interval>,
+    pub intervals: Vec<Interval>,
+    pub focus_intervals: Vec<Interval>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -80,16 +95,16 @@ pub struct Metrics {
     pub ssd: Option<Metric>,
     pub gpu_w: Option<Metric>,
     pub apu_w: Option<Metric>,
-    pub cpu_uso: Option<Metric>,
-    pub gpu_uso: Option<Metric>,
+    pub cpu_use: Option<Metric>,
+    pub gpu_use: Option<Metric>,
     pub ram: Option<Metric>,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Idle {
-    pub minutos: usize,
-    pub ar_externo: Option<f64>,
+    pub minutes: usize,
+    pub outdoor: Option<f64>,
     pub cpu: Option<f64>,
     pub gpu: Option<f64>,
     pub ssd: Option<f64>,
@@ -105,34 +120,34 @@ pub struct Above {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Outdoor {
-    pub media: f64,
+    pub mean: f64,
     pub max: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Outage {
-    pub hora: String,
+    pub time: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Event {
-    pub hora: String,
-    pub tipo: Option<String>,
-    pub detalhe: Option<String>,
+    pub time: String,
+    pub kind: Option<String>,
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Day {
-    pub data: String,
-    pub ligado_min: usize,
-    pub metricas: Metrics,
-    pub ocioso: Option<Idle>,
-    pub minutos_acima: Above,
-    pub clima: Option<Outdoor>,
-    pub usos: Vec<Usage>,
-    pub quedas: Vec<Outage>,
-    pub eventos: Vec<Event>,
+    pub date: String,
+    pub on_minutes: usize,
+    pub metrics: Metrics,
+    pub idle: Option<Idle>,
+    pub minutes_above: Above,
+    pub weather: Option<Outdoor>,
+    pub usages: Vec<Usage>,
+    pub outages: Vec<Outage>,
+    pub events: Vec<Event>,
 }
 
 // Positions in `Minute`, in the order of `PEAKS`.
@@ -151,7 +166,7 @@ struct Minute {
     peak: [Option<f64>; PEAKS.len()],
 }
 
-/// Closed days in memory, so that `/api/dias` does not read a year of minutes every time.
+/// Closed days in memory, so that `/api/days` does not read a year of minutes every time.
 #[derive(Default)]
 pub struct Closed {
     /// What can still change in the past: boots marked as abrupt later, late kernel events, names of games.
@@ -187,6 +202,8 @@ impl Closed {
 fn open(source: &Source) -> anyhow::Result<Option<Connection>> {
     let file = source.data.database();
     if !file.exists() {
+        // Only the collector writes, so it is also the one that migrates.
+        anyhow::ensure!(source.simulated || !legacy::pending(&source.data), Migrating);
         return Ok(None);
     }
     Ok(Some(open_reader(&file).with_context(|| file.display().to_string())?))
@@ -194,7 +211,7 @@ fn open(source: &Source) -> anyhow::Result<Option<Connection>> {
 
 /// The last days with at least one measured minute, oldest first. Jumps from day to day through the primary key.
 fn dates(source: &Source, db: &Connection) -> anyhow::Result<Vec<String>> {
-    let mut before = db.prepare("select max(ts) from minuto where ts<?")?;
+    let mut before = db.prepare("select max(ts) from minute where ts<?")?;
     let (mut end, mut dates) = (i64::MAX, Vec::new());
     while dates.len() < LIMIT
         && let Some(ts) = before.query_row([end], |r| r.get::<_, Option<i64>>(0))?
@@ -214,7 +231,7 @@ fn bounds(source: &Source, db: &Connection, date: &str) -> anyhow::Result<Option
         && date.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
     let Some((start, end)) = shape.then(|| time::day_bounds(date, &source.tz)).flatten() else { return Ok(None) };
     let measured: bool =
-        db.query_row("select exists(select 1 from minuto where ts>=? and ts<?)", [start, end], |r| r.get(0))?;
+        db.query_row("select exists(select 1 from minute where ts>=? and ts<?)", [start, end], |r| r.get(0))?;
     Ok(measured.then_some((start, end)))
 }
 
@@ -223,7 +240,7 @@ fn metric(minutes: &[Minute], selected: &[Index], column: usize) -> Option<Metri
     values.sort_unstable_by(f64::total_cmp);
     let p95 = *values.get(values.len().checked_sub(1)?.min((values.len() as f64 * 0.95) as usize))?;
     let peak = max(selected.iter().filter_map(|&i| minutes[i].peak[column].or(minutes[i].mean[column])))?;
-    Some(Metric { media: mean(values)?, p95: tenth(p95), max: tenth(peak) })
+    Some(Metric { mean: mean(values)?, p95: tenth(p95), max: tenth(peak) })
 }
 
 /// A set that keeps the order of insertion.
@@ -297,7 +314,7 @@ fn touched(s: &Session) -> impl Iterator<Item = (i64, i64)> {
 
 fn load(db: &Connection, (start, end): (i64, i64)) -> rusqlite::Result<Vec<Minute>> {
     let columns = PEAKS.map(|c| format!("{c},max_{c}")).join(",");
-    db.prepare(&format!("select ts,{columns} from v_minuto where ts>=? and ts<? order by ts"))?
+    db.prepare(&format!("select ts,{columns} from v_minute where ts>=? and ts<? order by ts"))?
         .query_map([start, end], |r| {
             let mut m = Minute { ts: r.get(0)?, mean: Default::default(), peak: Default::default() };
             for i in 0..PEAKS.len() {
@@ -323,8 +340,8 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
     let mut focus_at: HashMap<i64, usize> = HashMap::new();
     let used = sessions(
         db,
-        "select u.inicio,u.fim,coalesce(a.nome,u.app),u.categoria from uso u left join app a on a.classe=u.app
-         where u.fim>? and u.inicio<? order by u.inicio,u.app",
+        "select u.started,u.ended,coalesce(a.name,u.app),u.category from usage u left join app a on a.class=u.app
+         where u.ended>? and u.started<? order by u.started,u.app",
         range,
     )?;
     for s in used {
@@ -355,21 +372,14 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
 
     // An open game owns the minute, in focus or not. Without one, it goes to the program in focus.
     let mut playing = HashSet::new();
-    // Databases from before games were tracked do not have the table.
-    let tracks_games: bool =
-        db.query_row("select exists(select 1 from sqlite_master where name='aberto')", [], |r| r.get(0))?;
-    let opened = if tracks_games {
-        sessions(
-            db,
-            "select a.inicio,a.fim,coalesce(n.nome,a.app),null from aberto a left join app n on n.classe=a.app
-             where a.fim>? and a.inicio<? order by a.inicio,a.app",
-            range,
-        )?
-    } else {
-        Vec::new()
-    };
+    let opened = sessions(
+        db,
+        "select o.started,o.ended,coalesce(a.name,o.app),null from open_app o left join app a on a.class=o.app
+         where o.ended>? and o.started<? order by o.started,o.app",
+        range,
+    )?;
     for s in opened {
-        let p = programs.position(s.app.clone(), Some("jogo".into()));
+        let p = programs.position(s.app.clone(), Some("game".into()));
         let program = &mut programs.list[p];
         if program.open_s == 0 {
             program.focus_intervals = std::mem::take(&mut program.intervals);
@@ -401,8 +411,8 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
         |selected: &[Index]| mean(selected.iter().filter_map(|&i| air_by_hour.get(&hour(minutes[i].ts)).copied()));
 
     let part = |selected: &[Index]| Part {
-        medidos: selected.len(),
-        ar_externo: air(selected),
+        measured: selected.len(),
+        outdoor: air(selected),
         cpu: metric(&minutes, selected, CPU),
         gpu: metric(&minutes, selected, GPU),
         ssd: metric(&minutes, selected, SSD),
@@ -410,7 +420,7 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
     };
     let some_part = |selected: &[Index]| (!selected.is_empty()).then(|| part(selected));
     let in_local = |list: &[(i64, i64)]| -> Vec<Interval> {
-        list.iter().map(|&(a, z)| Interval { inicio: local(a), fim: local(z) }).collect()
+        list.iter().map(|&(a, z)| Interval { start: local(a), end: local(z) }).collect()
     };
     let mut usage: Vec<Usage> = programs
         .list
@@ -420,20 +430,20 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
             let behind: Vec<Index> = p.minutes.order.iter().copied().filter(|i| !p.focused.known.contains(i)).collect();
             Usage {
                 app: p.name.clone(),
-                categoria: p.category.clone(),
-                minutos: round((if game { p.open_s } else { p.focus_s }) as f64 / 60.0),
-                minutos_foco: round(p.focus_s as f64 / 60.0),
-                deteccao: if game { Detection::Processo } else { Detection::Foco },
-                em_foco: some_part(&p.focused.order).filter(|_| game),
-                segundo_plano: some_part(&behind).filter(|_| game),
+                category: p.category.clone(),
+                minutes: round((if game { p.open_s } else { p.focus_s }) as f64 / 60.0),
+                focus_minutes: round(p.focus_s as f64 / 60.0),
+                detection: if game { Detection::Process } else { Detection::Focus },
+                focused: some_part(&p.focused.order).filter(|_| game),
+                background: some_part(&behind).filter(|_| game),
                 total: part(&p.minutes.order),
-                intervalos: in_local(&p.intervals),
-                intervalos_foco: in_local(if game { &p.focus_intervals } else { &p.intervals }),
+                intervals: in_local(&p.intervals),
+                focus_intervals: in_local(if game { &p.focus_intervals } else { &p.intervals }),
             }
         })
-        .filter(|u| u.minutos > 0.0)
+        .filter(|u| u.minutes > 0.0)
         .collect();
-    usage.sort_by(|a, b| b.minutos.total_cmp(&a.minutos));
+    usage.sort_by(|a, b| b.minutes.total_cmp(&a.minutes));
 
     let all: Vec<Index> = (0..minutes.len()).collect();
     let quiet: Vec<Index> = all
@@ -452,43 +462,43 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
         |column: usize, limit: f64| minutes.iter().filter(|m| m.peak[column].is_some_and(|x| x >= limit)).count();
     let whole = |column: usize| metric(&minutes, &all, column);
     let day = Day {
-        data: date.into(),
-        ligado_min: minutes.len(),
-        metricas: Metrics {
+        date: date.into(),
+        on_minutes: minutes.len(),
+        metrics: Metrics {
             cpu: whole(CPU),
             gpu: whole(GPU),
             ssd: whole(SSD),
             gpu_w: whole(GPU_W),
             apu_w: whole(APU_W),
-            cpu_uso: whole(CPU_USE),
-            gpu_uso: whole(GPU_USE),
+            cpu_use: whole(CPU_USE),
+            gpu_use: whole(GPU_USE),
             ram: whole(RAM),
         },
-        ocioso: (quiet.len() >= 5).then(|| Idle {
-            minutos: quiet.len(),
-            ar_externo: air(&quiet),
+        idle: (quiet.len() >= 5).then(|| Idle {
+            minutes: quiet.len(),
+            outdoor: air(&quiet),
             cpu: quiet_mean(CPU),
             gpu: quiet_mean(GPU),
             ssd: quiet_mean(SSD),
         }),
-        minutos_acima: Above {
+        minutes_above: Above {
             cpu80: above(CPU, 80.0),
             gpu80: above(GPU, 80.0),
             ssd70: above(SSD, 70.0),
             ssd83: above(SSD, 83.0),
         },
-        clima: mean(air_at.iter().map(|x| x.1))
+        weather: mean(air_at.iter().map(|x| x.1))
             .zip(max(air_at.iter().map(|x| x.1)))
-            .map(|(media, max)| Outdoor { media, max }),
-        usos: usage,
-        quedas: db
-            .prepare("select ultimo from boot where fim='abrupto' and ultimo>=? and ultimo<? order by n")?
-            .query_map([range.0, range.1], |r| Ok(Outage { hora: local(r.get(0)?) }))?
+            .map(|(mean, max)| Outdoor { mean, max }),
+        usages: usage,
+        outages: db
+            .prepare("select last_seen from boot where ending='abrupt' and last_seen>=? and last_seen<? order by n")?
+            .query_map([range.0, range.1], |r| Ok(Outage { time: local(r.get(0)?) }))?
             .collect::<Result<_, _>>()?,
-        eventos: db
-            .prepare("select ts,tipo,detalhe from evento where ts>=? and ts<? order by ts")?
+        events: db
+            .prepare("select ts,kind,detail from event where ts>=? and ts<? order by ts")?
             .query_map([range.0, range.1], |r| {
-                Ok(Event { hora: local(r.get(0)?), tipo: r.get(1)?, detalhe: r.get(2)? })
+                Ok(Event { time: local(r.get(0)?), kind: r.get(1)?, detail: r.get(2)? })
             })?
             .collect::<Result<_, _>>()?,
     };
@@ -497,20 +507,20 @@ fn build(source: &Source, db: &Connection, date: &str, range: (i64, i64)) -> any
 
 fn stamp(source: &Source, db: &Connection) -> anyhow::Result<String> {
     let content: String = db.query_row(
-        "select (select count(*)||','||total(ultimo) from boot where fim='abrupto')
-             ||';'||(select count(*)||','||total(ts) from evento)
-             ||';'||(select coalesce(group_concat(classe||'='||coalesce(nome,'')),'') from app)",
+        "select (select count(*)||','||total(last_seen) from boot where ending='abrupt')
+             ||';'||(select count(*)||','||total(ts) from event)
+             ||';'||(select coalesce(group_concat(class||'='||coalesce(name,'')),'') from app)",
         [],
         |r| r.get(0),
     )?;
     Ok(format!("{};{content}", std::fs::metadata(source.data.database())?.ino()))
 }
 
-/// The JSON array of `/api/dias`.
+/// The JSON array of `/api/days`.
 pub fn list(source: &Source) -> anyhow::Result<String> {
     let Some(db) = open(source)? else { return Ok("[]".into()) };
     let stamp = stamp(source, &db)?;
-    let newest: Option<i64> = db.query_row("select max(ts) from minuto", [], |r| r.get(0))?;
+    let newest: Option<i64> = db.query_row("select max(ts) from minute", [], |r| r.get(0))?;
 
     let mut days = Vec::new();
     for date in dates(source, &db)? {
@@ -600,35 +610,34 @@ fn table(db: &Connection, sql: &str, parameters: &[i64]) -> rusqlite::Result<Tab
     Ok(table)
 }
 
-/// The day by minute, for the detailed chart.
-pub fn series(source: &Source, date: &str) -> anyhow::Result<Option<Table>> {
-    let Some(db) = open(source)? else { return Ok(None) };
-    let Some((start, end)) = bounds(source, &db, date)? else { return Ok(None) };
-    Ok(Some(table(&db, "select * from v_minuto where ts>=? and ts<? order by ts", &[start, end])?))
+#[derive(Serialize)]
+pub struct Detail {
+    /// Midnight, as a timestamp, so the panel can place `ts` on the day without guessing the time zone.
+    start: i64,
+    day: Day,
+    minutes: Table,
 }
 
-/// First second of a day that has measurements, so the panel can place `ts` on it without guessing the time zone.
-pub fn start(source: &Source, date: &str) -> Option<i64> {
-    time::day_bounds(date, &source.tz).map(|(start, _)| start)
+/// The day with each of its minutes, for the detailed chart.
+pub fn detail(source: &Source, date: &str) -> anyhow::Result<Option<Detail>> {
+    let Some(db) = open(source)? else { return Ok(None) };
+    let Some((start, end)) = bounds(source, &db, date)? else { return Ok(None) };
+    let Some((day, _)) = build(source, &db, date, (start, end))? else { return Ok(None) };
+    let minutes = table(&db, "select * from v_minute where ts>=? and ts<? order by ts", &[start, end])?;
+    Ok(Some(Detail { start, day, minutes }))
 }
 
 /// Power limit of the GPU in the last boot, as the collector recorded it.
 pub fn gpu_limit(source: &Source) -> anyhow::Result<Option<f64>> {
     let Some(db) = open(source)? else { return Ok(None) };
-    // Databases from before the limit was recorded do not have the table.
-    let recorded: bool =
-        db.query_row("select exists(select 1 from sqlite_master where name='limite_gpu')", [], |r| r.get(0))?;
-    if !recorded {
-        return Ok(None);
-    }
-    let sql = "select w from limite_gpu where boot=(select max(n) from boot)";
+    let sql = "select w from gpu_limit where boot=(select max(n) from boot)";
     Ok(db.query_row(sql, [], |r| r.get(0)).optional()?.flatten())
 }
 
 /// The last raw samples, oldest first. None yet is an empty list: to the panel, `null` is still loading.
 pub fn latest(source: &Source) -> anyhow::Result<Table> {
     let Some(db) = open(source)? else { return Ok(Table { columns: Vec::new(), rows: Vec::new() }) };
-    let sql = "select * from (select * from v_amostra order by ts desc limit 120) order by ts";
+    let sql = "select * from (select * from v_sample order by ts desc limit 120) order by ts";
     Ok(table(&db, sql, &[])?)
 }
 
@@ -636,8 +645,8 @@ pub fn latest(source: &Source) -> anyhow::Result<Table> {
 pub fn open_game(source: &Source) -> Option<String> {
     let find = || -> anyhow::Result<Option<String>> {
         let Some(db) = open(source)? else { return Ok(None) };
-        let sql = "select coalesce(n.nome,a.app) from aberto a left join app n on n.classe=a.app where a.fim>?
-                   order by a.fim desc limit 1";
+        let sql = "select coalesce(a.name,o.app) from open_app o left join app a on a.class=o.app where o.ended>?
+                   order by o.ended desc limit 1";
         Ok(db.query_row(sql, [time::now() - 75], |r| r.get(0)).optional()?)
     };
     find().unwrap_or(None)
@@ -645,12 +654,12 @@ pub fn open_game(source: &Source) -> Option<String> {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Item {
-    pub tipo: &'static str,
-    pub nome: String,
+    pub kind: &'static str,
+    pub name: String,
     pub sensor: &'static str,
     #[serde(flatten)]
     pub change: Change,
-    pub minutos: (usize, usize),
+    pub minutes: (usize, usize),
 }
 
 type Temperatures = [(&'static str, Option<f64>); 3];
@@ -663,20 +672,20 @@ struct Side {
 
 impl From<&Idle> for Side {
     fn from(x: &Idle) -> Self {
-        Self { minutes: x.minutos, air: x.ar_externo, values: [("cpu", x.cpu), ("gpu", x.gpu), ("ssd", x.ssd)] }
+        Self { minutes: x.minutes, air: x.outdoor, values: [("cpu", x.cpu), ("gpu", x.gpu), ("ssd", x.ssd)] }
     }
 }
 
 impl Side {
     /// For a game only the minutes in focus: a day with more background time would look cooler than it was.
     fn of(usage: &Usage) -> Option<Self> {
-        let part = match usage.deteccao {
-            Detection::Processo => usage.em_foco.as_ref()?,
-            Detection::Foco => &usage.total,
+        let part = match usage.detection {
+            Detection::Process => usage.focused.as_ref()?,
+            Detection::Focus => &usage.total,
         };
-        let media = |m: &Option<Metric>| m.as_ref().map(|m| m.media);
-        let values = [("cpu", media(&part.cpu)), ("gpu", media(&part.gpu)), ("ssd", media(&part.ssd))];
-        (part.medidos >= 5).then_some(Self { minutes: part.medidos, air: part.ar_externo, values })
+        let average = |m: &Option<Metric>| m.as_ref().map(|m| m.mean);
+        let values = [("cpu", average(&part.cpu)), ("gpu", average(&part.gpu)), ("ssd", average(&part.ssd))];
+        (part.measured >= 5).then_some(Self { minutes: part.measured, air: part.outdoor, values })
     }
 
     fn compare(&self, after: &Self, kind: &'static str, name: &str, items: &mut Vec<Item>) {
@@ -684,11 +693,11 @@ impl Side {
         for ((sensor, x), (_, y)) in self.values.iter().zip(&after.values) {
             if let (Some(x), Some(y)) = (x, y) {
                 items.push(Item {
-                    tipo: kind,
-                    nome: name.into(),
+                    kind,
+                    name: name.into(),
                     sensor,
                     change: Change::new(*x, *y, air),
-                    minutos: (self.minutes, after.minutes),
+                    minutes: (self.minutes, after.minutes),
                 });
             }
         }
@@ -698,11 +707,11 @@ impl Side {
 /// Only what is fair: idle with idle, and the same program with itself, at least 5 measured minutes on each day.
 pub fn compare(a: &Day, b: &Day) -> Vec<Item> {
     let mut items = Vec::new();
-    if let (Some(x), Some(y)) = (&a.ocioso, &b.ocioso) {
-        Side::from(x).compare(&y.into(), "ocioso", "Sem uso", &mut items);
+    if let (Some(x), Some(y)) = (&a.idle, &b.idle) {
+        Side::from(x).compare(&y.into(), "idle", "Sem uso", &mut items);
     }
-    for y in &b.usos {
-        let before = a.usos.iter().find(|x| x.app == y.app).and_then(Side::of);
+    for y in &b.usages {
+        let before = a.usages.iter().find(|x| x.app == y.app).and_then(Side::of);
         if let (Some(before), Some(after)) = (before, Side::of(y)) {
             before.compare(&after, "app", &y.app, &mut items);
         }

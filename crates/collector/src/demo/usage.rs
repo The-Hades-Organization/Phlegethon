@@ -17,7 +17,7 @@ struct Program {
 
 impl Program {
     fn is_game(&self) -> bool {
-        self.category == Some("jogo")
+        self.category == Some("game")
     }
 }
 
@@ -27,11 +27,11 @@ const fn program(name: &'static str, category: Option<&'static str>, v: [f64; 7]
 }
 
 const IDLE: Program = program("Sem uso", None, [3.0, 9.0, 5.0, 14.0, 3600.0, 30.0, 3.0]);
-const BROWSER: Program = program("firefox", Some("navegador"), [14.0, 17.0, 12.0, 24.0, 5600.0, 400.0, 5.0]);
+const BROWSER: Program = program("firefox", Some("browser"), [14.0, 17.0, 12.0, 24.0, 5600.0, 400.0, 5.0]);
 const EDITOR: Program = program("dev.zed.Zed", Some("dev"), [26.0, 24.0, 8.0, 20.0, 7900.0, 1500.0, 7.0]);
-const RIVALS: Program = program("Marvel Rivals", Some("jogo"), [62.0, 46.0, 93.0, 138.0, 11600.0, 9000.0, 18.0]);
-const THIEVES: Program = program("Sea of Thieves", Some("jogo"), [48.0, 40.0, 88.0, 128.0, 9800.0, 6000.0, 15.0]);
-const LAMB: Program = program("Cult of the Lamb", Some("jogo"), [22.0, 24.0, 38.0, 62.0, 6700.0, 900.0, 8.0]);
+const RIVALS: Program = program("Marvel Rivals", Some("game"), [62.0, 46.0, 93.0, 138.0, 11600.0, 9000.0, 18.0]);
+const THIEVES: Program = program("Sea of Thieves", Some("game"), [48.0, 40.0, 88.0, 128.0, 9800.0, 6000.0, 15.0]);
+const LAMB: Program = program("Cult of the Lamb", Some("game"), [22.0, 24.0, 38.0, 62.0, 6700.0, 900.0, 8.0]);
 
 /// Hour, minute, duration in minutes, program.
 type Slot = (i8, i8, i64, &'static Program);
@@ -97,11 +97,11 @@ fn boots(day: i8, slots: &[Slot], week: &Week) -> anyhow::Result<Vec<Vec<Session
 
 fn record_use(week: &mut Week, s: &Session) -> rusqlite::Result<()> {
     let Some(category) = s.program.category else { return Ok(()) };
-    let mut focus = week.db.prepare_cached("insert into uso values(?,?,?,?)")?;
+    let mut focus = week.db.prepare_cached("insert into usage values(?,?,?,?)")?;
     if !s.program.is_game() {
         return focus.execute((s.start, s.end, s.program.name, category)).map(|_| ());
     }
-    week.db.execute("insert into aberto values(?,?,?)", (s.start, s.end, s.program.name))?;
+    week.db.execute("insert into open_app values(?,?,?)", (s.start, s.end, s.program.name))?;
     // Plays for about 25 min, then looks at the browser for a few with the game still open.
     let mut t = s.start;
     while t < s.end {

@@ -1,5 +1,5 @@
 //! Routes and who may call them.
-use crate::{App, Source, assets, days, launcher::locked, runs};
+use crate::{App, Source, assets, days, runs};
 use axum::{
     Router,
     extract::{Query, Request, State},
@@ -8,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::any,
 };
-use phlegethon_core::{config::Limits, time};
+use phlegethon_core::{config::Limits, lock, time};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -28,16 +28,16 @@ type Answer = anyhow::Result<Response>;
 
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
-        .route("/api/teste", read(test_state))
-        .route("/api/teste/iniciar", change(start_test))
-        .route("/api/teste/parar", change(stop_test))
-        .route("/api/rodadas", read(run_list))
-        .route("/api/rodada", read(run_detail))
-        .route("/api/comparar", read(run_comparison))
-        .route("/api/dias", read(day_list))
-        .route("/api/dia", read(day_detail))
-        .route("/api/comparar-dias", read(day_comparison))
-        .route("/api/agora", read(latest))
+        .route("/api/test", read(test_state))
+        .route("/api/test/start", change(start_test))
+        .route("/api/test/stop", change(stop_test))
+        .route("/api/runs", read(run_list))
+        .route("/api/run", read(run_detail))
+        .route("/api/compare", read(run_comparison))
+        .route("/api/days", read(day_list))
+        .route("/api/day", read(day_detail))
+        .route("/api/compare-days", read(day_comparison))
+        .route("/api/now", read(latest))
         .fallback(fallback)
         .layer(middleware::from_fn(guard))
         .with_state(app)
@@ -73,6 +73,9 @@ async fn blocking(work: impl FnOnce() -> Answer + Send + 'static) -> Response {
         Ok(Err(e)) => e,
         Err(e) => e.into(),
     };
+    if let Some(migrating) = error.downcast_ref::<days::Migrating>() {
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, &migrating.to_string());
+    }
     eprintln!("internal error: {error:#}");
     refuse(StatusCode::INTERNAL_SERVER_ERROR, "erro interno")
 }
@@ -118,7 +121,7 @@ fn local_host(headers: &HeaderMap) -> bool {
     matches!(name, "127.0.0.1" | "localhost") && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Another page in the browser can neither send `X-Painel` without permission nor hide its origin.
+/// Another page in the browser can neither send `X-Panel` without permission nor hide its origin.
 fn from_panel(headers: &HeaderMap) -> bool {
     let text = |name: HeaderName| headers.get(name).map(HeaderValue::as_bytes);
     let same_origin = match (text(header::ORIGIN), text(header::HOST)) {
@@ -126,7 +129,7 @@ fn from_panel(headers: &HeaderMap) -> bool {
         (Some(origin), Some(host)) => origin.strip_prefix(b"http://") == Some(host),
         (Some(_), None) => false,
     };
-    text(HeaderName::from_static("x-painel")) == Some(b"1") && same_origin
+    text(HeaderName::from_static("x-panel")) == Some(b"1") && same_origin
 }
 
 async fn guard(request: Request, next: Next) -> Response {
@@ -144,32 +147,32 @@ async fn guard(request: Request, next: Next) -> Response {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TestState {
-    permitido: bool,
+    allowed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    motivo: Option<&'static str>,
-    rodando: bool,
-    jogo_aberto: Option<String>,
+    reason: Option<&'static str>,
+    running: bool,
+    open_game: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    fase: Option<String>,
+    phase: Option<String>,
 }
 
 fn test_state(app: &App, source: &Source, _: &Parameters) -> Answer {
-    let running = app.launcher.active() || locked(&app.real.data.test_lock());
+    let running = app.launcher.active() || lock::test_running(&app.real.data);
     let mut state = TestState {
-        permitido: app.allow_test,
-        motivo: (!app.allow_test).then_some("Abra o painel pelo atalho do menu para poder iniciar o teste."),
-        rodando: running,
-        jogo_aberto: days::open_game(&app.real),
+        allowed: app.allow_test,
+        reason: (!app.allow_test).then_some("Abra o painel pelo atalho do menu para poder iniciar o teste."),
+        running,
+        open_game: days::open_game(&app.real),
         id: None,
-        fase: None,
+        phase: None,
     };
     if running && let Some(id) = runs::ids(source)?.pop() {
         let mut log = runs::read(source, &id)?;
         // Older than this, it is the log of the previous test.
-        if log.idade < 30.0 {
-            state.fase = log.leituras.pop().map(|s| s.fase);
+        if log.age < 30.0 {
+            state.phase = log.samples.pop().map(|s| s.phase);
             state.id = Some(id);
         }
     }
@@ -179,7 +182,7 @@ fn test_state(app: &App, source: &Source, _: &Parameters) -> Answer {
 fn start_test(app: &App) -> Answer {
     let already = || Ok(refuse(StatusCode::CONFLICT, "Já existe um teste em andamento."));
     let Ok(_starting) = app.starting.try_lock() else { return already() };
-    if app.launcher.active() || locked(&app.real.data.test_lock()) {
+    if app.launcher.active() || lock::test_running(&app.real.data) {
         return already();
     }
     match app.launcher.start() {
@@ -190,7 +193,7 @@ fn start_test(app: &App) -> Answer {
 
 fn stop_test(app: &App) -> Answer {
     if !app.launcher.active() {
-        let reason = if locked(&app.real.data.test_lock()) {
+        let reason = if lock::test_running(&app.real.data) {
             "Este teste foi iniciado pelo terminal: pare com Ctrl+C lá."
         } else {
             "Nenhum teste em andamento."
@@ -208,11 +211,11 @@ fn run_list(app: &App, source: &Source, _: &Parameters) -> Answer {
     let now = app.place.as_ref().and_then(|_| source.weather.at(&[time::now()]).0.pop().flatten());
     let limits = if source.simulated { Limits::default() } else { app.limits };
     json(&serde_json::json!({
-        "local": app.place,
-        "limites": { "cpu": limits.cpu_c, "gpu": limits.gpu_c, "ssd": limits.ssd_c, "gpuW": days::gpu_limit(source)? },
-        "fases": runs::phases(),
-        "climaAgora": now,
-        "rodadas": runs::list(source)?,
+        "place": app.place,
+        "limits": { "cpu": limits.cpu_c, "gpu": limits.gpu_c, "ssd": limits.ssd_c, "gpuW": days::gpu_limit(source)? },
+        "phases": runs::phases(),
+        "weatherNow": now,
+        "runs": runs::list(source)?,
     }))
 }
 
@@ -223,7 +226,7 @@ fn no_run() -> Answer {
 fn run_detail(_: &App, source: &Source, parameters: &Parameters) -> Answer {
     #[derive(Serialize)]
     struct Detail {
-        resumo: Option<runs::Run>,
+        summary: Option<runs::Run>,
         #[serde(flatten)]
         log: runs::Log,
     }
@@ -232,11 +235,11 @@ fn run_detail(_: &App, source: &Source, parameters: &Parameters) -> Answer {
         return no_run();
     }
     let log = runs::read(source, id)?;
-    json(&Detail { resumo: runs::summary(source, id, &log), log })
+    json(&Detail { summary: runs::summary(source, id, &log), log })
 }
 
 fn run_comparison(_: &App, source: &Source, parameters: &Parameters) -> Answer {
-    let (a, b) = (parameters.get("de"), parameters.get("para"));
+    let (a, b) = (parameters.get("from"), parameters.get("to"));
     if !runs::exists(source, a) || !runs::exists(source, b) {
         return no_run();
     }
@@ -255,22 +258,11 @@ fn no_day() -> Answer {
 }
 
 fn day_detail(_: &App, source: &Source, parameters: &Parameters) -> Answer {
-    #[derive(Serialize)]
-    struct Detail {
-        /// Midnight, as a timestamp.
-        inicio: Option<i64>,
-        dia: days::Day,
-        minutos: days::Table,
-    }
-    let date = parameters.get("data");
-    match (days::day(source, date)?, days::series(source, date)?) {
-        (Some(dia), Some(minutos)) => json(&Detail { inicio: days::start(source, date), dia, minutos }),
-        _ => no_day(),
-    }
+    days::detail(source, parameters.get("date"))?.map_or_else(no_day, |detail| json(&detail))
 }
 
 fn day_comparison(_: &App, source: &Source, parameters: &Parameters) -> Answer {
-    match (days::day(source, parameters.get("de"))?, days::day(source, parameters.get("para"))?) {
+    match (days::day(source, parameters.get("from"))?, days::day(source, parameters.get("to"))?) {
         (Some(a), Some(b)) => json(&days::compare(&a, &b)),
         _ => no_day(),
     }

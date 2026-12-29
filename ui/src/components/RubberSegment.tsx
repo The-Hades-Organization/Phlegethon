@@ -1,439 +1,343 @@
-'use client';
 // React Bits RubberSegment: the thumb stretches between options and can be dragged. Changed: it can be a tablist, tells
 // when the current option is pressed again, takes its colours from CSS variables, moves (instead of jumping) when the
-// value changes from outside, has 40 px targets and follows the panel's motion setting.
+// value changes from outside, has 40 px targets and follows the panel's motion setting. Only controlled use was kept.
+import {
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
+import { animate, motion, type MotionValue, useMotionValue } from "motion/react";
+import { useMotion } from "@/panel/motion";
 
-import React, { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { animate, motion, useMotionValue, type MotionValue } from 'motion/react';
-import { useMovimento } from '@/painel/movimento';
-
-export type RubberSegmentSize = 'sm' | 'md' | 'lg';
-export type RubberSegmentItem = string | { value: string; label: ReactNode; icon?: ReactNode };
-
-export interface RubberSegmentProps {
-  items: RubberSegmentItem[];
-  value?: string;
-  defaultValue?: string;
-  onChange?: (value: string, index: number) => void;
+interface RubberSegmentProps {
+  items: { value: string; label: ReactNode; icon?: ReactNode }[];
+  value: string;
+  onChange: (value: string) => void;
   /** The current option was activated again. */
   onReselect?: (value: string) => void;
-  kind?: 'radiogroup' | 'tablist';
-  trackColor?: string;
-  thumbColor?: string;
-  textColor?: string;
-  activeTextColor?: string;
-  size?: RubberSegmentSize;
-  radius?: number;
-  inset?: number;
-  equalSlots?: boolean;
-  stretch?: number;
-  squash?: number;
-  speed?: number;
-  glide?: number;
-  draggable?: boolean;
-  disabled?: boolean;
+  kind?: "radiogroup" | "tablist";
+  size?: "md" | "lg";
   className?: string;
-  'aria-label'?: string;
+  "aria-label": string;
 }
 
-type Slot = { l: number; r: number };
-type Sample = [number, number];
+type Slot = { left: number; right: number };
 type Drag = {
   id: number;
-  x0: number;
+  from: number;
   slot: number;
   onThumb: boolean;
   live: boolean;
+  /** Where in the thumb the pointer holds it, and the width of the thumb. */
   offset: number;
-  w: number;
-  hist: Sample[];
+  width: number;
+  history: [time: number, x: number][];
 };
 
 const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
-const SPRING_UI = { type: 'spring' as const, duration: 0.3, bounce: 0 };
-const SPRING_MOMENTUM = { type: 'spring' as const, duration: 0.4, bounce: 0.2 };
-const SPRING_RELAX = { type: 'spring' as const, duration: 0.16, bounce: 0 };
+const SPRING = { type: "spring" as const, duration: 0.3, bounce: 0 };
+const MOMENTUM = { type: "spring" as const, duration: 0.4, bounce: 0.2 };
+const RELAX = { type: "spring" as const, duration: 0.16, bounce: 0 };
+/** Seconds: the stretch between two options, and when the thumb starts to land. */
 const DILATE = 0.19;
 const HANDOFF = 0.105;
+/** Pixels, or pixels per second. */
+const SQUASH = 3;
 const FLICK = 110;
 const MAX_VELOCITY = 2000;
 const DEADZONE = 4;
 const SLOP = 10;
-const RUBBER = 0.55;
-const SIZES: Record<RubberSegmentSize, { height: number; font: number; pad: number; min: number }> = {
-  sm: { height: 40, font: 14, pad: 11, min: 40 },
-  md: { height: 40, font: 14, pad: 14, min: 44 },
-  lg: { height: 46, font: 16, pad: 17, min: 48 }
-};
+/** Padding of the track, as --rs-inset in components.css. */
+const INSET = 3;
+/** How much of the velocity of a flick is left after each ms. */
+const DECAY = 1 - 0.1 * 0.05 ** 0.75;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
-const rubber = (over: number, dim: number) => (over * dim * RUBBER) / (dim + RUBBER * Math.abs(over));
-const project = (v: number, glide: number) => {
-  const d = 1 - 0.1 * Math.pow(0.05, glide / 100);
-  return ((v / 1000) * d) / (1 - d);
-};
-const velocityOf = (hist: Sample[], now: number) => {
-  const recent = hist.filter(([t]) => now - t <= 100);
+const rubber = (over: number, size: number) => (over * size * 0.55) / (size + 0.55 * Math.abs(over));
+const velocityOf = (history: Drag["history"], now: number) => {
+  const recent = history.filter(([time]) => now - time <= 100);
   if (recent.length < 2) return 0;
   const [t0, x0] = recent[0];
-  const [t1, x1] = recent[recent.length - 1];
+  const [t1, x1] = recent.at(-1)!;
   return t1 - t0 >= 8 ? ((x1 - x0) / (t1 - t0)) * 1000 : 0;
 };
-const nearestSlot = (slots: Slot[], x: number) => {
-  let best = 0;
-  for (let i = 1; i < slots.length; i++) {
-    if (Math.abs((slots[i].l + slots[i].r) / 2 - x) < Math.abs((slots[best].l + slots[best].r) / 2 - x)) best = i;
-  }
-  return best;
-};
 
-const RubberSegment: React.FC<RubberSegmentProps> = ({
+export default function RubberSegment({
   items,
   value,
-  defaultValue,
   onChange,
   onReselect,
-  kind = 'radiogroup',
-  trackColor = 'var(--rs-track-bg, var(--muted))',
-  thumbColor = 'var(--rs-thumb-bg, var(--primary))',
-  textColor = 'var(--rs-text, var(--foreground))',
-  activeTextColor = 'var(--rs-text-on, var(--primary-foreground))',
-  size = 'md',
-  radius = 10,
-  inset = 3,
-  equalSlots = true,
-  stretch = 100,
-  squash = 3,
-  speed = 1,
-  glide = 75,
-  draggable = true,
-  disabled = false,
-  className = '',
-  'aria-label': ariaLabel
-}) => {
-  const list = items.map(item => (typeof item === 'string' ? { value: item, label: item } : item));
-  const [inner, setInner] = useState<string | undefined>(defaultValue ?? list[0]?.value);
-  const current = value !== undefined ? value : inner;
+  kind = "radiogroup",
+  size = "md",
+  className = "",
+  "aria-label": label,
+}: RubberSegmentProps) {
   const index = Math.max(
     0,
-    list.findIndex(item => item.value === current)
+    items.findIndex(item => item.value === value),
   );
-  const reduce = !useMovimento().ativo;
+  const reduce = !useMotion().active;
+  const tabs = kind === "tablist";
 
   const trackRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const slots = useRef<Slot[]>([]);
-  const box = useRef<DOMRect | null>(null);
-  const committed = useRef(index);
-  const handoff = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const drag = useRef<Drag | null>(null);
-  const gen = useRef(0);
+  const live = useRef({
+    slots: [] as Slot[],
+    /** Left edge of the track on the screen. */
+    origin: 0,
+    committed: index,
+    handoff: undefined as ReturnType<typeof setTimeout> | undefined,
+    drag: null as Drag | null,
+    /** Grows at every move, so that an older one does not finish over a newer one. */
+    move: 0,
+  }).current;
 
-  const edgeL = useMotionValue(0);
-  const edgeR = useMotionValue(0);
-  const innerW = useMotionValue(0);
-  const thumbRadius = Math.max(0, radius - inset);
+  const edgeLeft = useMotionValue(0);
+  const edgeRight = useMotionValue(0);
+  const inner = useMotionValue(0);
   // Painted by hand: a derived value misses edges set before it subscribes and leaves the whole track lit.
-  const clipPath = useMotionValue('inset(0 100% 0 0)');
-  const paint = () =>
-    clipPath.set(
-      `inset(0 ${Math.max(0, innerW.get() - edgeR.get())}px 0 ${Math.max(0, edgeL.get())}px round ${thumbRadius}px)`
-    );
+  const clipPath = useMotionValue("inset(0 100% 0 0)");
   useLayoutEffect(() => {
-    const off = [edgeL, edgeR, innerW].map(v => v.on('change', paint));
-    return () => off.forEach(stop => stop());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thumbRadius]);
+    const paint = () => {
+      const right = Math.max(0, inner.get() - edgeRight.get());
+      clipPath.set(`inset(0 ${right}px 0 ${Math.max(0, edgeLeft.get())}px round var(--rs-thumb-radius))`);
+    };
+    const stops = [edgeLeft, edgeRight, inner].map(edge => edge.on("change", paint));
+    return () => stops.forEach(stop => stop());
+  }, []);
 
-  const t = (seconds: number) => seconds / speed;
-
+  const startMove = () => {
+    clearTimeout(live.handoff);
+    return ++live.move;
+  };
   const jumpTo = (i: number) => {
-    const s = slots.current[i];
-    if (!s) return;
-    clearTimeout(handoff.current);
-    gen.current += 1;
-    edgeL.jump(s.l);
-    edgeR.jump(s.r);
+    const slot = live.slots[i];
+    if (!slot) return;
+    startMove();
+    edgeLeft.jump(slot.left);
+    edgeRight.jump(slot.right);
   };
 
-  const measure = () => {
-    const track = trackRef.current;
-    if (!track) return;
-    const rect = track.getBoundingClientRect();
-    box.current = rect;
-    slots.current = list.map((_, i) => {
-      const el = itemRefs.current[i];
-      if (!el) return { l: 0, r: 0 };
-      const r = el.getBoundingClientRect();
-      return { l: r.left - rect.left - inset, r: r.right - rect.left - inset };
-    });
-    innerW.set(rect.width - inset * 2);
-    jumpTo(committed.current);
-    paint();
-  };
-
-  const listKey = list.map(item => item.value).join('|');
+  const keys = items.map(item => item.value).join("|");
   useLayoutEffect(() => {
+    const measure = () => {
+      const track = trackRef.current;
+      if (!track) return;
+      const box = track.getBoundingClientRect();
+      live.origin = box.left + INSET;
+      live.slots = items.map((_, i) => {
+        const r = itemRefs.current[i]!.getBoundingClientRect();
+        return { left: r.left - live.origin, right: r.right - live.origin };
+      });
+      inner.set(box.width - INSET * 2);
+      jumpTo(live.committed);
+    };
     measure();
     const observer = new ResizeObserver(measure);
-    if (trackRef.current) observer.observe(trackRef.current);
-    if (typeof document !== 'undefined' && document.fonts) document.fonts.ready.then(measure);
+    observer.observe(trackRef.current!);
+    document.fonts.ready.then(measure);
     return () => observer.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listKey, size, inset, equalSlots]);
+  }, [keys]);
+
+  const land = (to: number, velocity: number | null, flick: boolean, squash: boolean) => {
+    const slot = live.slots[to];
+    if (!slot) return;
+    const move = ++live.move;
+    const direction = Math.sign((slot.left + slot.right) / 2 - (edgeLeft.get() + edgeRight.get()) / 2) || 1;
+    const [lead, leadTo, trail, trailTo] =
+      direction > 0
+        ? [edgeRight, slot.right, edgeLeft, slot.left]
+        : [edgeLeft, slot.left, edgeRight, slot.right];
+    const velocityFor = (edge: MotionValue<number>) =>
+      clamp(velocity ?? edge.getVelocity(), -MAX_VELOCITY, MAX_VELOCITY);
+    const trailVelocity = velocityFor(trail);
+    animate(lead, leadTo, { ...(flick ? MOMENTUM : SPRING), velocity: velocityFor(lead) });
+    animate(trail, trailTo + (squash ? direction * SQUASH : 0), { ...SPRING, velocity: trailVelocity }).then(
+      () => {
+        if (squash && live.move === move) animate(trail, trailTo, RELAX);
+      },
+    );
+  };
+  const travel = (from: number, to: number) => {
+    const a = live.slots[from];
+    const b = live.slots[to];
+    if (!a || !b) return;
+    if (reduce) return jumpTo(to);
+    startMove();
+    const reach = 1 / Math.sqrt(Math.abs(to - from) || 1);
+    const tween = { duration: DILATE, ease: EASE_OUT };
+    animate(edgeLeft, b.left + (Math.min(a.left, b.left) - b.left) * reach, tween);
+    animate(edgeRight, b.right + (Math.max(a.right, b.right) - b.right) * reach, tween);
+    live.handoff = setTimeout(land, HANDOFF * 1000, to, null, false, true);
+  };
+  const settle = () => (reduce ? jumpTo(live.committed) : land(live.committed, null, false, false));
 
   useEffect(() => {
-    if (!drag.current && committed.current !== index) {
-      const from = committed.current;
-      committed.current = index;
-      travel(from, index);
-    }
+    if (live.drag || live.committed === index) return;
+    const from = live.committed;
+    live.committed = index;
+    travel(from, index);
   });
-
   useEffect(
     () => () => {
-      clearTimeout(handoff.current);
-      edgeL.stop();
-      edgeR.stop();
+      clearTimeout(live.handoff);
+      edgeLeft.stop();
+      edgeRight.stop();
     },
-    [edgeL, edgeR]
+    [],
   );
 
   const commit = (i: number) => {
-    committed.current = i;
-    if (i === index) return onReselect?.(list[i].value);
-    if (value === undefined) setInner(list[i].value);
-    onChange?.(list[i].value, i);
+    live.committed = i;
+    if (i === index) onReselect?.(value);
+    else onChange(items[i].value);
+  };
+  const choose = (i: number) => {
+    const from = live.committed;
+    commit(i);
+    if (i !== from) travel(from, i);
   };
 
-  const land = (to: number, v: number | null, flick: boolean, withSquash: boolean) => {
-    const b = slots.current[to];
-    if (!b) return;
-    const g = ++gen.current;
-    const dir = Math.sign((b.l + b.r) / 2 - (edgeL.get() + edgeR.get()) / 2) || 1;
-    const [lead, leadTo, trail, trailTo] = dir > 0 ? [edgeR, b.r, edgeL, b.l] : [edgeL, b.l, edgeR, b.r];
-    const velocityFor = (mv: MotionValue<number>) =>
-      clamp(v === null ? mv.getVelocity() : v, -MAX_VELOCITY, MAX_VELOCITY);
-    animate(lead, leadTo, {
-      ...(flick ? SPRING_MOMENTUM : SPRING_UI),
-      duration: t(flick ? 0.4 : 0.3),
-      velocity: velocityFor(lead)
-    });
-    const trailVelocity = velocityFor(trail);
-    if (!withSquash || squash <= 0) {
-      animate(trail, trailTo, { ...SPRING_UI, duration: t(0.3), velocity: trailVelocity });
-      return;
-    }
-    animate(trail, trailTo + dir * squash, { ...SPRING_UI, duration: t(0.3), velocity: trailVelocity }).then(() => {
-      if (gen.current === g) animate(trail, trailTo, { ...SPRING_RELAX, duration: t(0.16) });
-    });
-  };
-
-  const travel = (from: number, to: number) => {
-    const a = slots.current[from];
-    const b = slots.current[to];
-    if (!a || !b) return;
-    clearTimeout(handoff.current);
-    gen.current += 1;
-    if (reduce) {
-      edgeL.jump(b.l);
-      edgeR.jump(b.r);
-      return;
-    }
-    const u = stretch / (100 * Math.sqrt(Math.abs(to - from) || 1));
-    const tween = { duration: t(DILATE), ease: EASE_OUT };
-    animate(edgeL, b.l + (Math.min(a.l, b.l) - b.l) * u, tween);
-    animate(edgeR, b.r + (Math.max(a.r, b.r) - b.r) * u, tween);
-    handoff.current = setTimeout(() => land(to, null, false, true), t(HANDOFF) * 1000);
-  };
-
-  const localX = (e: { clientX: number }) => e.clientX - (box.current ? box.current.left : 0) - inset;
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>, i: number) => {
-    if (disabled || drag.current || e.button !== 0) return;
-    box.current = trackRef.current?.getBoundingClientRect() ?? null;
+  const onPointerDown = (e: PointerEvent<HTMLButtonElement>, slot: number) => {
+    if (live.drag || e.button !== 0) return;
+    live.origin = trackRef.current!.getBoundingClientRect().left + INSET;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {}
-    const x = localX(e);
-    const onThumb = draggable && x >= edgeL.get() && x <= edgeR.get();
-    drag.current = { id: e.pointerId, x0: x, slot: i, onThumb, live: false, offset: 0, w: 0, hist: [[e.timeStamp, x]] };
+    } catch {
+      // the pointer is already gone
+    }
+    const x = e.clientX - live.origin;
+    const onThumb = x >= edgeLeft.get() && x <= edgeRight.get();
+    const history: Drag["history"] = [[e.timeStamp, x]];
+    live.drag = { id: e.pointerId, from: x, slot, onThumb, live: false, offset: 0, width: 0, history };
     if (onThumb) {
-      clearTimeout(handoff.current);
-      gen.current += 1;
-      edgeL.stop();
-      edgeR.stop();
+      startMove();
+      edgeLeft.stop();
+      edgeRight.stop();
     } else if (!reduce) {
-      e.currentTarget.dataset.pressed = '';
+      e.currentTarget.dataset.pressed = "";
     }
   };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (!d || e.pointerId !== d.id || !d.onThumb) return;
-    const x = localX(e);
-    d.hist.push([e.timeStamp, x]);
-    if (d.hist.length > 8) d.hist.shift();
-    if (!d.live) {
-      if (Math.abs(x - d.x0) < DEADZONE) return;
-      d.live = true;
-      d.offset = d.x0 - edgeL.get();
-      d.w = edgeR.get() - edgeL.get();
-      if (trackRef.current) trackRef.current.dataset.held = '';
+  const onPointerMove = (e: PointerEvent) => {
+    const { drag } = live;
+    if (!drag?.onThumb || e.pointerId !== drag.id) return;
+    const x = e.clientX - live.origin;
+    drag.history.push([e.timeStamp, x]);
+    if (drag.history.length > 8) drag.history.shift();
+    if (!drag.live) {
+      if (Math.abs(x - drag.from) < DEADZONE) return;
+      drag.live = true;
+      drag.offset = drag.from - edgeLeft.get();
+      drag.width = edgeRight.get() - edgeLeft.get();
+      trackRef.current!.dataset.held = "";
     }
-    const width = innerW.get();
-    const l = x - d.offset;
-    const maxL = width - d.w;
-    if (reduce) {
-      const c = clamp(l, 0, maxL);
-      edgeL.set(c);
-      edgeR.set(c + d.w);
-    } else if (l < 0) {
-      edgeL.set(0);
-      edgeR.set(d.w - rubber(-l, d.w));
-    } else if (l > maxL) {
-      edgeR.set(width);
-      edgeL.set(maxL + rubber(l - maxL, d.w));
-    } else {
-      edgeL.set(l);
-      edgeR.set(l + d.w);
-    }
+    const last = inner.get() - drag.width;
+    const left = x - drag.offset;
+    const inside = clamp(left, 0, last);
+    // past an end the thumb stays there and shrinks
+    const over = reduce ? 0 : left - inside;
+    edgeLeft.set(inside + (over > 0 ? rubber(over, drag.width) : 0));
+    edgeRight.set(inside + drag.width - (over < 0 ? rubber(-over, drag.width) : 0));
   };
-
-  const release = () => {
-    const d = drag.current as Drag;
-    drag.current = null;
-    if (trackRef.current) delete trackRef.current.dataset.held;
-    const el = itemRefs.current[d.slot];
-    if (el) delete el.dataset.pressed;
-    return d;
+  const release = (e: PointerEvent) => {
+    const { drag } = live;
+    if (!drag || e.pointerId !== drag.id) return null;
+    live.drag = null;
+    delete trackRef.current!.dataset.held;
+    delete itemRefs.current[drag.slot]?.dataset.pressed;
+    return drag;
   };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (!d || e.pointerId !== d.id) return;
-    release();
-    const x = localX(e);
-    if (!d.live) {
-      if (Math.abs(x - d.x0) <= SLOP && d.slot === index) onReselect?.(list[d.slot].value);
-      if (Math.abs(x - d.x0) <= SLOP && d.slot !== committed.current) {
-        const from = committed.current;
-        commit(d.slot);
-        travel(from, d.slot);
-      } else if (d.onThumb) {
-        if (reduce) jumpTo(committed.current);
-        else land(committed.current, null, false, false);
-      }
+  const onPointerUp = (e: PointerEvent) => {
+    const drag = release(e);
+    if (!drag) return;
+    if (!drag.live) {
+      const tapped = Math.abs(e.clientX - live.origin - drag.from) <= SLOP;
+      if (tapped && drag.slot === index) onReselect?.(value);
+      if (tapped && drag.slot !== live.committed) choose(drag.slot);
+      else if (drag.onThumb) settle();
       return;
     }
-    const v = velocityOf(d.hist, e.timeStamp);
-    const flick = Math.abs(v) > FLICK;
-    let to = nearestSlot(slots.current, (edgeL.get() + edgeR.get()) / 2 + project(v, glide));
-    if (flick && to === committed.current) to = clamp(to + Math.sign(v), 0, list.length - 1);
+    const velocity = velocityOf(drag.history, e.timeStamp);
+    const flick = Math.abs(velocity) > FLICK;
+    const target = (edgeLeft.get() + edgeRight.get()) / 2 + ((velocity / 1000) * DECAY) / (1 - DECAY);
+    const distance = (slot: Slot) => Math.abs((slot.left + slot.right) / 2 - target);
+    let to = live.slots.reduce(
+      (best, slot, i) => (distance(slot) < distance(live.slots[best]) ? i : best),
+      0,
+    );
+    if (flick && to === live.committed) to = clamp(to + Math.sign(velocity), 0, items.length - 1);
     if (to !== index) commit(to);
     if (reduce) jumpTo(to);
-    else land(to, v, flick, flick);
+    else land(to, velocity, flick, flick);
+  };
+  const onPointerCancel = (e: PointerEvent) => {
+    if (release(e)?.onThumb) settle();
   };
 
-  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (!d || e.pointerId !== d.id) return;
-    release();
-    if (!d.onThumb) return;
-    if (reduce) jumpTo(committed.current);
-    else land(committed.current, null, false, false);
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (disabled) return;
-    const last = list.length - 1;
-    let next: number | null = null;
-    const rtl = getComputedStyle(e.currentTarget).direction === 'rtl';
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown')
-      next = clamp(index + (rtl && e.key === 'ArrowRight' ? -1 : 1), 0, last);
-    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')
-      next = clamp(index + (rtl && e.key === 'ArrowLeft' ? 1 : -1), 0, last);
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = last;
-    if (next === null) return;
+  const onKeyDown = (e: KeyboardEvent) => {
+    const last = items.length - 1;
+    const next: Record<string, number> = {
+      ArrowRight: Math.min(last, index + 1),
+      ArrowDown: Math.min(last, index + 1),
+      ArrowLeft: Math.max(0, index - 1),
+      ArrowUp: Math.max(0, index - 1),
+      Home: 0,
+      End: last,
+    };
+    const to = next[e.key];
+    if (to == null) return;
     e.preventDefault();
-    if (next === index) return;
-    commit(next);
-    travel(index, next);
-    itemRefs.current[next]?.focus();
+    if (to === index) return;
+    choose(to);
+    itemRefs.current[to]?.focus();
   };
-
-  const preset = SIZES[size] || SIZES.md;
 
   return (
     <div
       ref={trackRef}
       role={kind}
       data-slot="rubber-segment"
-      aria-label={ariaLabel}
-      aria-disabled={disabled || undefined}
-      data-equal={equalSlots ? '' : undefined}
-      data-draggable={draggable && !disabled ? '' : undefined}
-      className={`group relative inline-grid grid-flow-col auto-cols-auto align-middle max-w-full select-none touch-pan-y [font-family:inherit] [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] p-[var(--rs-inset)] rounded-[var(--rs-radius)] [background:var(--rs-track)] [box-shadow:inset_0_1px_2px_rgb(0_0_0_/_6%),_inset_0_0_0_1px_light-dark(color-mix(in_srgb,_var(--rs-ink)_7%,_transparent),transparent)] data-[equal]:auto-cols-[minmax(0,1fr)] data-[held]:cursor-grabbing aria-disabled:pointer-events-none aria-disabled:opacity-50 ${className}`}
-      style={
-        {
-          '--rs-track': trackColor,
-          '--rs-thumb': thumbColor,
-          '--rs-ink': textColor,
-          '--rs-ink-active': activeTextColor,
-          '--rs-radius': `${radius}px`,
-          '--rs-inset': `${inset}px`,
-          '--rs-thumb-radius': `${thumbRadius}px`,
-          '--rs-h': `${preset.height}px`,
-          '--rs-font': `${preset.font}px`,
-          '--rs-pad': `${preset.pad}px`,
-          '--rs-min': `${preset.min}px`,
-          '--rs-ease-out': 'cubic-bezier(0.23, 1, 0.32, 1)'
-        } as CSSProperties
-      }
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerCancel}
-      onLostPointerCapture={handlePointerCancel}
+      aria-label={label}
+      data-size={size}
+      className={`rs-root ${className}`}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      onLostPointerCapture={onPointerCancel}
     >
-      {list.map((item, i) => (
-        <button
-          key={item.value}
-          ref={el => {
-            itemRefs.current[i] = el;
-          }}
-          type="button"
-          role={kind === 'tablist' ? 'tab' : 'radio'}
-          aria-checked={kind === 'tablist' ? undefined : i === index}
-          aria-selected={kind === 'tablist' ? i === index : undefined}
-          data-on={i === index ? '' : undefined}
-          data-rs-item=""
-          tabIndex={i === index ? 0 : -1}
-          disabled={disabled}
-          className="inline-flex h-[calc(var(--rs-h)-var(--rs-inset)*2)] min-w-[var(--rs-min)] items-center justify-center gap-1.5 m-0 border-0 bg-transparent px-[min(var(--rs-pad),max(6px,5vw_-_7px))] py-0 rounded-[var(--rs-thumb-radius)] [font-family:inherit] text-[length:var(--rs-font)] font-medium leading-none whitespace-nowrap outline-none [transition:opacity_160ms_ease,transform_160ms_var(--rs-ease-out)] motion-reduce:[transition:opacity_160ms_ease] cursor-pointer [color:var(--rs-ink)] relative before:absolute before:-inset-y-[var(--rs-inset)] before:inset-x-0 before:content-[''] group-data-[held]:cursor-grabbing data-[pressed]:[transform:scale(0.96)] focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-[3px]"
-          onPointerDown={e => handlePointerDown(e, i)}
-          onKeyDown={handleKeyDown}
-          onClick={e => {
-            if (e.detail !== 0) return;
-            commit(i);
-            if (i !== index) travel(index, i);
-          }}
-        >
-          {item.icon}
-          {item.label}
-        </button>
-      ))}
-      <motion.div
-        className="pointer-events-none absolute inset-[var(--rs-inset)] grid grid-flow-col auto-cols-auto group-data-[equal]:auto-cols-[minmax(0,1fr)] [background:var(--rs-thumb)] [color:var(--rs-ink-active)]"
-        aria-hidden="true"
-        style={{ clipPath }}
-      >
-        {list.map(item => (
-          <span
+      {items.map((item, i) => {
+        const on = i === index;
+        return (
+          <button
             key={item.value}
-            data-rs-item=""
-            className="inline-flex h-[calc(var(--rs-h)-var(--rs-inset)*2)] min-w-[var(--rs-min)] items-center justify-center gap-1.5 m-0 border-0 bg-transparent px-[min(var(--rs-pad),max(6px,5vw_-_7px))] py-0 rounded-[var(--rs-thumb-radius)] [font-family:inherit] text-[length:var(--rs-font)] font-medium leading-none whitespace-nowrap outline-none [transition:opacity_160ms_ease,transform_160ms_var(--rs-ease-out)] motion-reduce:[transition:opacity_160ms_ease] cursor-default [color:inherit]"
+            ref={el => {
+              itemRefs.current[i] = el;
+            }}
+            type="button"
+            role={tabs ? "tab" : "radio"}
+            aria-checked={tabs ? undefined : on}
+            aria-selected={tabs ? on : undefined}
+            data-on={on || undefined}
+            className="rs-item"
+            tabIndex={on ? 0 : -1}
+            onPointerDown={e => onPointerDown(e, i)}
+            onKeyDown={onKeyDown}
+            onClick={e => {
+              // a click without a pointer: keyboard or screen reader
+              if (e.detail === 0) choose(i);
+            }}
           >
+            {item.icon}
+            {item.label}
+          </button>
+        );
+      })}
+      <motion.div className="rs-lit" aria-hidden style={{ clipPath }}>
+        {items.map(item => (
+          <span key={item.value} className="rs-item">
             {item.icon}
             {item.label}
           </span>
@@ -441,6 +345,4 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
       </motion.div>
     </div>
   );
-};
-
-export default RubberSegment;
+}

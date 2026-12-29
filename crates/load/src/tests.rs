@@ -3,12 +3,12 @@ use crate::{
     End, Outcome,
     children::{Launcher, exit, tie_to},
     clock::{Clock, System},
-    is_running,
     room::Room,
     runner::{self, Plan, Rig},
 };
 use phlegethon_core::{
     config::{Config, Limits},
+    lock::test_running,
     paths::DataDir,
     testlog::{self, HEADER, PHASES, Phase, id_of},
 };
@@ -128,7 +128,7 @@ fn with_gpu(change: impl Fn(&mut Gpu)) -> Reading {
 }
 
 fn loaded(seconds: u32) -> Plan {
-    Plan { phases: vec![Phase { name: "teste", seconds, cpu: true, gpu: 1.0, ..Phase::IDLE }], threads: 3 }
+    Plan { phases: vec![Phase { name: "sample", seconds, cpu: true, gpu: 1.0, ..Phase::IDLE }], threads: 3 }
 }
 
 struct Bench {
@@ -144,7 +144,7 @@ struct Bench {
 impl Bench {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let data = DataDir::new(dir.path().join("dados"));
+        let data = DataDir::new(dir.path().join("data"));
         let limits = Limits::default();
         Self { dir, data, limits, after: "exec sleep 1000", real_ms: 0, silence: MINUTE, room: PLENTY }
     }
@@ -171,11 +171,11 @@ impl Bench {
     /// Runs, checks that no generator survived, and returns the reason of the abort.
     fn aborts(&self, script: impl FnMut(usize) -> Reading) -> String {
         let out = self.run(loaded(30), script).unwrap();
-        assert!(!is_running(&self.data));
+        assert!(!test_running(&self.data));
         assert!(pids(&self.pid_file()).iter().all(|p| !running(*p)));
         let End::Aborted(reason) = out.end else { panic!("{:?}", out.end) };
         let text = fs::read_to_string(out.log).unwrap();
-        assert!(text.lines().last().unwrap().starts_with(&format!("# ABORTADO: {reason} | picos: CPU ")), "{text}");
+        assert!(text.lines().last().unwrap().starts_with(&format!("# ABORTED: {reason} | picos: CPU ")), "{text}");
         reason
     }
 }
@@ -209,32 +209,32 @@ fn the_full_test_writes_the_log_the_panel_reads() {
     assert!(id_of(out.log.file_name().unwrap().to_str().unwrap()).is_some());
     let text = fs::read_to_string(&out.log).unwrap();
     assert!(text.starts_with(&format!("{HEADER}\n# ")) && text.ends_with("W\n"));
-    assert_eq!(text.lines().last(), Some("# CONCLUIDO | picos: CPU 79C, GPU 47C 12W"));
+    assert_eq!(text.lines().last(), Some("# DONE | picos: CPU 79C, GPU 47C 12W"));
 
     let marks: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("# ")?.get(20..)).collect();
     let mut expected = Vec::new();
     for p in PHASES {
-        expected.push(format!("INICIANDO {}", p.name));
+        expected.push(format!("STARTING {}", p.name));
         if p.ram {
-            expected.push("CARGA ram: até 3,0 GB de RAM".into());
+            expected.push("LOAD ram: até 3,0 GB de RAM".into());
         }
         if p.ssd {
-            expected.push("CARGA ssd: arquivo de 2,0 GB, até 16,0 GB gravados".into());
+            expected.push("LOAD ssd: arquivo de 2,0 GB, até 16,0 GB gravados".into());
         }
         if p.toggles {
             // Every 5 s for 120 s, starting with the load on.
-            expected.extend((0..24).map(|i| if i % 2 == 0 { "SOLTANDO carga" } else { "APLICANDO carga" }.into()));
+            expected.extend((0..24).map(|i| if i % 2 == 0 { "RELEASING load" } else { "APPLYING load" }.into()));
         }
-        expected.extend([format!("SOLTANDO {}", p.name), format!("FIM {}", p.name)]);
+        expected.extend([format!("RELEASING {}", p.name), format!("END {}", p.name)]);
     }
     assert_eq!(marks[..marks.len() - 1], expected);
 
     let rows: Vec<&str> = text.lines().skip(1).filter(|l| !l.starts_with('#')).collect();
     assert_eq!(rows.len(), PHASES.iter().map(|p| p.seconds as usize).sum::<usize>());
-    assert_eq!(rows[0].get(19..), Some(",repouso,52,41,47,12.0,8,Not Active,19,3900,,120"));
+    assert_eq!(rows[0].get(19..), Some(",idle,52,41,47,12.0,8,Not Active,19,3900,,120"));
 
     let mut expected = vec!["cpu 4", "gpu 0.5", "gpu 1"];
-    // cpu+gpu, then picos: once at the start and 12 times back on.
+    // cpu+gpu, then bursts: once at the start and 12 times back on.
     expected.extend(["cpu 4", "gpu 1"].repeat(14));
     expected.extend(["ram 3221225472", "ssd /data 120"]);
     assert_eq!(launched, expected);
@@ -246,7 +246,7 @@ fn the_validation_is_short_and_light() {
     let b = Bench::new();
     let (out, launched) = b.run_and_list(Plan::validation(), |_| cool()).unwrap();
     let text = fs::read_to_string(out.log).unwrap();
-    assert_eq!(text.lines().filter(|l| l.contains(",validacao,")).count(), 8);
+    assert_eq!(text.lines().filter(|l| l.contains(",validation,")).count(), 8);
     assert_eq!(launched, ["cpu 1", "gpu 0.1"]);
 }
 
@@ -300,7 +300,7 @@ fn a_missing_sensor_refuses_to_start() {
         let e = b.run(loaded(5), |_| reading).unwrap_err().to_string();
         assert!(e.contains(name), "{e}");
         assert!(!b.data.logs().exists() && !b.pid_file().exists(), "{name}: nothing may start");
-        assert!(!is_running(&b.data));
+        assert!(!test_running(&b.data));
     }
 }
 
@@ -362,8 +362,8 @@ fn a_phase_without_room_is_skipped_with_the_reason_and_the_test_goes_on() {
     assert_eq!(out.end, End::Done);
     let text = fs::read_to_string(out.log).unwrap();
     assert!(text.contains(&format!(" {} ram: só há 1,0 GB de RAM livres\n", testlog::SKIPPED)), "{text}");
-    assert!(text.contains(" PULANDO ssd: disco cheio\n") && text.contains(",resfriamento,"));
-    assert!(!text.contains(",ram,") && !text.contains(",ssd,") && !text.contains("INICIANDO ram"));
+    assert!(text.contains(" SKIPPING ssd: disco cheio\n") && text.contains(",cooldown,"));
+    assert!(!text.contains(",ram,") && !text.contains(",ssd,") && !text.contains("STARTING ram"));
     assert!(launched.iter().all(|l| l.starts_with("cpu") || l.starts_with("gpu")));
 }
 
@@ -406,10 +406,10 @@ fn the_watchdog_kills_the_load_while_the_loop_is_stuck() {
 #[test]
 fn only_one_test_at_a_time() {
     let b = Bench::new();
-    assert!(!is_running(&b.data));
+    assert!(!test_running(&b.data));
     let out = b.run(loaded(3), |i| {
         if i == 3 {
-            assert!(is_running(&b.data));
+            assert!(test_running(&b.data));
             let pid = fs::read_to_string(b.data.test_lock()).unwrap();
             assert_eq!(pid.trim(), std::process::id().to_string());
             let e = b.run(loaded(3), |_| cool()).unwrap_err().to_string();
@@ -419,7 +419,7 @@ fn only_one_test_at_a_time() {
         cool()
     });
     assert_eq!(out.unwrap().end, End::Done);
-    assert!(!is_running(&b.data));
+    assert!(!test_running(&b.data));
     assert_eq!(fs::read_dir(b.data.logs()).unwrap().count(), 1);
 }
 
@@ -480,7 +480,7 @@ fn runner_process() {
         plan: loaded(60),
         max_silence: MINUTE,
     };
-    runner::run(&DataDir::new(dir.join("dados")), Limits::default(), rig).unwrap();
+    runner::run(&DataDir::new(dir.join("data")), Limits::default(), rig).unwrap();
 }
 
 /// Starts it, waits for both generators and `ready`, sends `signal` and returns the log after everything is gone.
@@ -499,15 +499,15 @@ fn signal_runner(signal: libc::c_int, stuck: bool) -> (std::process::ExitStatus,
     };
     wait_for("two generators", || pids(&b.pid_file()).len() == 2);
     wait_for("the loop", || {
-        if stuck { b.dir.path().join("stuck").exists() } else { log().is_some_and(|t| t.contains(",teste,")) }
+        if stuck { b.dir.path().join("stuck").exists() } else { log().is_some_and(|t| t.contains(",sample,")) }
     });
     let children = pids(&b.pid_file());
-    assert!(is_running(&b.data) && children.iter().all(|p| running(*p)));
+    assert!(test_running(&b.data) && children.iter().all(|p| running(*p)));
     // SAFETY: a signal to a child of ours that was not waited for yet.
     assert_eq!(unsafe { libc::kill(child.id() as i32, signal) }, 0);
     let status = child.wait().unwrap();
     wait_for("the generators to die", || children.iter().all(|p| !running(*p)));
-    assert!(!is_running(&b.data));
+    assert!(!test_running(&b.data));
     (status, log().unwrap())
 }
 
@@ -517,7 +517,7 @@ fn the_signals_release_the_load_and_are_recorded() {
         let (status, log) = signal_runner(signal, false);
         assert!(status.success(), "{signal}: {status}");
         let last = log.lines().last().unwrap();
-        assert_eq!(last, "# INTERROMPIDO pelo usuario | picos: CPU 52C, GPU 47C 12W", "{signal}");
+        assert_eq!(last, "# INTERRUPTED pelo usuario | picos: CPU 52C, GPU 47C 12W", "{signal}");
     }
 }
 
@@ -525,12 +525,12 @@ fn the_signals_release_the_load_and_are_recorded() {
 fn a_signal_releases_the_load_even_with_the_loop_stuck() {
     let (status, log) = signal_runner(libc::SIGTERM, true);
     assert!(status.success(), "{status}");
-    assert!(log.lines().last().unwrap().starts_with("# INTERROMPIDO"), "{log}");
+    assert!(log.lines().last().unwrap().starts_with("# INTERRUPTED"), "{log}");
 }
 
 #[test]
 fn killing_the_runner_kills_the_load_and_leaves_the_log_without_an_end() {
     let (status, log) = signal_runner(libc::SIGKILL, false);
     assert_eq!(status.signal(), Some(libc::SIGKILL));
-    assert!(log.contains(",teste,") && !log.contains("picos"), "{log}");
+    assert!(log.contains(",sample,") && !log.contains("picos"), "{log}");
 }

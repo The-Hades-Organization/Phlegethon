@@ -39,7 +39,7 @@ cargo run -p phlegethon -- serve &
 - Never commit a database, a load-test log or a weather cache of a real machine. CI refuses them.
 - The panel may stay open while a game runs. An animation has to say something, stop when nothing changes and respect `prefers-reduced-motion`.
 - Simulated data is always labeled, and the panel never states a cause it did not measure.
-- Code, comments and logs are in English. The panel, the messages for the person, the column names and the log format are in Portuguese.
+- Everything a program reads is in English: code, comments, file names, the API, the database and the words of the log. Everything a person reads in the tool is in Brazilian Portuguese: the panel, the messages and the reasons in the log. Old Portuguese names live only in `crates/core/src/legacy.rs`.
 - Documentation lives in `docs/` in English. Update it, and both READMEs, when you change something they describe. Add a line to `CHANGELOG.md` under `Unreleased`.
 - Commit messages follow `<type>(<scope>): <description>`, with `type` one of `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci` or `perf`.
 
@@ -56,7 +56,7 @@ Issues e pull requests são bem-vindos em português ou inglês.
 - **Segurança:** pelo [SECURITY.md](SECURITY.md), nunca por issue pública.
 - **Desenvolvimento:** Rust, na versão do `rust-toolchain.toml`, e [Bun](https://bun.sh). Os comandos do CI e o modo de trabalhar no painel com dados simulados estão na seção em inglês acima. Nenhum teste automático força a máquina.
 - **Pull request:** uma mudança por PR, com testes. Mudança em limite do teste de carga, no vigia ou nas checagens da API precisa de teste mostrando que a recusa continua recusando. Nunca inclua banco, log de teste ou cache de clima de uma máquina real. Animação precisa dizer algo, parar quando nada muda e respeitar `prefers-reduced-motion`.
-- **Idioma:** código, comentários, logs e `docs/` em inglês; painel, mensagens para a pessoa, nomes de colunas e formato do log em português. Atualize os dois READMEs e o `CHANGELOG.md`.
+- **Idioma:** o que um programa lê fica em inglês (código, comentários, nomes de arquivo, API, banco, palavras do log e `docs/`); o que uma pessoa lê na ferramenta fica em português (painel, mensagens e motivos no log). Atualize os dois READMEs e o `CHANGELOG.md`.
 - **Commits:** `<tipo>(<escopo>): <descrição>`, com os tipos da lista em inglês.
 
 Ao contribuir, você concorda que sua contribuição fica sob a [licença MIT](LICENSE).

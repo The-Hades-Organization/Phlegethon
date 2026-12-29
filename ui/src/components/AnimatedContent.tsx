@@ -1,202 +1,35 @@
-'use client';
+// React Bits AnimatedContent, reduced to one entrance on mount: a shift, a fade or both. Changed: the Web Animations API
+// replaces GSAP and ScrollTrigger, so nothing stays inline and there is no scroll listener.
+import { type HTMLAttributes, useLayoutEffect, useRef } from "react";
+import { enter } from "@/panel/motion";
 
-import { useEffect, useLayoutEffect, useRef, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
-import { gsap } from 'gsap';
-import { calm } from '@/lib/calm';
-
-// Mount only: ScrollTrigger was removed because, once registered, it keeps a requestAnimationFrame loop running forever.
-// Mounting a page with charts can take longer than the animation; without this the entrance would be skipped.
-gsap.ticker.lagSmoothing(80, 16);
-
-export type AnimatedContentWipe = 'none' | 'up' | 'down' | 'left' | 'right' | 'center';
-export type AnimatedContentStaggerFrom = 'start' | 'end' | 'center' | 'edges' | 'random';
-
-export interface AnimatedContentProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onAnimationStart'> {
-  children?: ReactNode;
-  distance?: number;
-  direction?: 'vertical' | 'horizontal';
-  reverse?: boolean;
-  duration?: number;
-  ease?: string;
-  initialOpacity?: number;
-  animateOpacity?: boolean;
-  scale?: number;
-  blur?: number;
-  rotate?: number;
-  tilt?: number;
-  wipe?: AnimatedContentWipe;
+interface AnimatedContentProps extends HTMLAttributes<HTMLDivElement> {
+  /** Where it comes from, in px. */
+  x?: number;
+  y?: number;
+  opacity?: number;
+  /** Milliseconds. */
+  duration: number;
   delay?: number;
-  stagger?: number;
-  staggerFrom?: AnimatedContentStaggerFrom;
-  disappearAfter?: number;
-  disappearDuration?: number;
-  disappearEase?: string;
-  onStart?: () => void;
-  onComplete?: () => void;
-  onDisappearanceComplete?: () => void;
-  className?: string;
-  style?: CSSProperties;
 }
 
-const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
-
-const WIPES: Record<string, string> = {
-  up: 'linear-gradient(to top, #000 calc(var(--ac-wipe) * 140% - 40%), transparent calc(var(--ac-wipe) * 140%))',
-  down: 'linear-gradient(to bottom, #000 calc(var(--ac-wipe) * 140% - 40%), transparent calc(var(--ac-wipe) * 140%))',
-  left: 'linear-gradient(to left, #000 calc(var(--ac-wipe) * 140% - 40%), transparent calc(var(--ac-wipe) * 140%))',
-  right: 'linear-gradient(to right, #000 calc(var(--ac-wipe) * 140% - 40%), transparent calc(var(--ac-wipe) * 140%))',
-  center:
-    'radial-gradient(farthest-corner at 50% 50%, #000 calc(var(--ac-wipe) * 140% - 40%), transparent calc(var(--ac-wipe) * 140%))'
-};
-
-const AnimatedContent = ({
-  children,
-  distance = 100,
-  direction = 'vertical',
-  reverse = false,
-  duration = 0.8,
-  ease = 'power3.out',
-  initialOpacity = 0,
-  animateOpacity = true,
-  scale = 1,
-  blur = 0,
-  rotate = 0,
-  tilt = 0,
-  wipe = 'none',
+/** The entrance is the one of the first render: later changes of these props do not replay it. */
+export default function AnimatedContent({
+  x = 0,
+  y = 0,
+  opacity = 1,
+  duration,
   delay = 0,
-  stagger = 0,
-  staggerFrom = 'start',
-  disappearAfter = 0,
-  disappearDuration = 0.5,
-  disappearEase = 'power3.in',
-  onStart,
-  onComplete,
-  onDisappearanceComplete,
-  className = '',
-  style,
   ...props
-}: AnimatedContentProps) => {
+}: AnimatedContentProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const callbacksRef = useRef({ onStart, onComplete, onDisappearanceComplete });
-  callbacksRef.current = { onStart, onComplete, onDisappearanceComplete };
-
-  useIsomorphicLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return undefined;
-
-    const reduce = calm();
-
-    const ctx = gsap.context(() => {
-      const targets: Element[] = stagger > 0 && el.children.length ? Array.from(el.children) : [el];
-      const horizontal = direction === 'horizontal';
-      const axis = horizontal ? 'x' : 'y';
-      const sign = reverse ? -1 : 1;
-      const mask = WIPES[wipe];
-
-      gsap.set(el, { visibility: 'visible' });
-
-      if (reduce) {
-        callbacksRef.current.onComplete?.();
-        return;
-      }
-
-      const from: gsap.TweenVars = {
-        [axis]: distance * sign,
-        scale,
-        opacity: animateOpacity ? initialOpacity : 1
-      };
-      const to: gsap.TweenVars = {
-        [axis]: 0,
-        scale: 1,
-        opacity: 1,
-        duration,
-        ease
-      };
-
-      if (blur > 0) {
-        from.filter = `blur(${blur}px)`;
-        to.filter = 'blur(0px)';
-      }
-      if (rotate) {
-        from.rotation = rotate * sign;
-        to.rotation = 0;
-      }
-      if (tilt) {
-        const tiltAxis = horizontal ? 'rotationY' : 'rotationX';
-        from[tiltAxis] = horizontal ? -tilt * sign : tilt * sign;
-        to[tiltAxis] = 0;
-        from.transformPerspective = 900;
-        to.transformPerspective = 900;
-      }
-      if (mask) {
-        gsap.set(targets, { maskImage: mask, webkitMaskImage: mask });
-        from['--ac-wipe'] = 0;
-        to['--ac-wipe'] = 1;
-      }
-      if (stagger > 0) to.stagger = { each: stagger, from: staggerFrom };
-
-      const settle = () => {
-        gsap.set(targets, { clearProps: mask ? 'filter,transform,maskImage,webkitMaskImage' : 'filter,transform' });
-      };
-
-      const disappear = () => {
-        if (disappearAfter <= 0) return;
-        const out: gsap.TweenVars = {
-          [axis]: -distance * sign,
-          scale: 0.8,
-          opacity: animateOpacity ? initialOpacity : 0,
-          delay: disappearAfter,
-          duration: disappearDuration,
-          ease: disappearEase,
-          onComplete: () => callbacksRef.current.onDisappearanceComplete?.()
-        };
-        if (blur > 0) out.filter = `blur(${blur}px)`;
-        if (stagger > 0) out.stagger = { each: stagger, from: staggerFrom };
-        gsap.to(targets, out);
-      };
-
-      const tl = gsap.timeline({
-        paused: true,
-        onStart: () => callbacksRef.current.onStart?.(),
-        onComplete: () => {
-          callbacksRef.current.onComplete?.();
-          settle();
-          disappear();
-        }
-      });
-      tl.fromTo(targets, from, to, Math.max(delay, 0));
-
-      tl.play();
-    }, el);
-
-    return () => ctx.revert();
-  }, [
-    distance,
-    direction,
-    reverse,
-    duration,
-    ease,
-    initialOpacity,
-    animateOpacity,
-    scale,
-    blur,
-    rotate,
-    tilt,
-    wipe,
-    delay,
-    stagger,
-    staggerFrom,
-    disappearAfter,
-    disappearDuration,
-    disappearEase
-  ]);
-
-  // The layout effect runs before the first paint. Hiding here would leave children that have `transition: all` invisible for a while.
-  return (
-    <div ref={ref} className={className} style={style} {...props}>
-      {children}
-    </div>
-  );
-};
-
-export default AnimatedContent;
+  useLayoutEffect(() => {
+    if (!x && !y && opacity === 1) return;
+    return enter(
+      [ref.current!],
+      { transform: `translate(${x}px, ${y}px)`, opacity },
+      { duration, delay, easing: "cubic-bezier(0.215, 0.61, 0.355, 1)" },
+    );
+  }, []);
+  return <div ref={ref} {...props} />;
+}

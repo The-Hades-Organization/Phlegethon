@@ -51,8 +51,8 @@ pub fn write(dir: &Path, tz: &TimeZone) -> anyhow::Result<()> {
         // Two hours after the day ends, so no reader takes it for a forecast that has to be fetched again.
         let obtained = (timestamp(day, 23, 0, 0, tz)? + 3 * 3600) * 1000;
         let file = json!({
-            "obtido": obtained,
-            "fonte": "simulado",
+            "fetched": obtained,
+            "source": "simulated",
             "hourly": {
                 "time": time,
                 "temperature_2m": temperature,

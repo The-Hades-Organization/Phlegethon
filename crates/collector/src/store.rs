@@ -1,4 +1,4 @@
-//! Everything that is written to `historico.db`.
+//! Everything that is written to `history.db`.
 use crate::focus::{Tracker, category};
 use phlegethon_core::db::{self, COLUMNS, PEAKS};
 use phlegethon_sensors::Reading;
@@ -12,7 +12,7 @@ use std::{
 const QUEUE: usize = 720;
 const DAY: i64 = 86400;
 
-/// One row of `amostra`, with the values in the order of `COLUMNS`.
+/// One row of `sample`, with the values in the order of `COLUMNS`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
     ts: i64,
@@ -57,9 +57,9 @@ impl Store {
         let mut db = db::open_writer(file)?;
         let tx = db.transaction()?;
         // A boot that never got its end mark froze, lost power, or lost its collector.
-        tx.execute("update boot set fim='abrupto' where fim is null and id<>?", [boot_id])?;
+        tx.execute("update boot set ending='abrupt' where ending is null and id<>?", [boot_id])?;
         tx.execute(
-            "insert into boot(id,inicio,ultimo) values(?,?,?) on conflict(id) do update set fim=null",
+            "insert into boot(id,started,last_seen) values(?,?,?) on conflict(id) do update set ending=null",
             (boot_id, boot_time, now),
         )?;
         let boot = tx.query_row("select n from boot where id=?", [boot_id], |r| r.get(0))?;
@@ -76,7 +76,7 @@ impl Store {
 
     /// End of the last recorded focus session.
     pub fn last_focus(&self) -> rusqlite::Result<i64> {
-        self.db.query_row("select max(fim) from uso", [], |r| r.get(0)).map(|t: Option<i64>| t.unwrap_or(0))
+        self.db.query_row("select max(ended) from usage", [], |r| r.get(0)).map(|t: Option<i64>| t.unwrap_or(0))
     }
 
     /// Writes samples and focus sessions and syncs them to disk. On an error nothing is lost: both stay for the next
@@ -85,17 +85,17 @@ impl Store {
         let tx = self.db.transaction()?;
         {
             let marks = ",?".repeat(COLUMNS.len());
-            let mut insert = tx.prepare_cached(&format!("insert or ignore into amostra values(?,?{marks})"))?;
+            let mut insert = tx.prepare_cached(&format!("insert or ignore into sample values(?,?{marks})"))?;
             for s in &self.queue {
                 insert.execute(params_from_iter([Some(s.ts), Some(self.boot)].into_iter().chain(s.values)))?;
             }
             let mut session = tx.prepare_cached(
-                "insert into uso values(?,?,?,?) on conflict(inicio,app) do update set fim=max(fim,excluded.fim)",
+                "insert into usage values(?,?,?,?) on conflict(started,app) do update set ended=max(ended,excluded.ended)",
             )?;
             for s in focus.pending() {
                 session.execute((s.start, s.end, &s.app, category(&s.app)))?;
             }
-            tx.prepare_cached("update boot set ultimo=? where id=?")?.execute((now, &self.boot_id))?;
+            tx.prepare_cached("update boot set last_seen=? where id=?")?.execute((now, &self.boot_id))?;
         }
         tx.commit()?;
         self.queue.clear();
@@ -108,10 +108,10 @@ impl Store {
         for (app, start) in running {
             // The computed start wobbles by a second between readings; keep the session that is already open.
             let known: Option<i64> = tx
-                .query_row("select inicio from aberto where app=? and abs(inicio-?)<=5", (app, start), |r| r.get(0))
+                .query_row("select started from open_app where app=? and abs(started-?)<=5", (app, start), |r| r.get(0))
                 .optional()?;
             tx.execute(
-                "insert into aberto values(?,?,?) on conflict(inicio,app) do update set fim=excluded.fim",
+                "insert into open_app values(?,?,?) on conflict(started,app) do update set ended=excluded.ended",
                 (known.unwrap_or(*start), now, app),
             )?;
         }
@@ -122,19 +122,19 @@ impl Store {
     /// summary, and never the last 24 h.
     pub fn summarize(&mut self, now: i64, cap_mb: u32) -> rusqlite::Result<()> {
         let averages = COLUMNS.map(|c| match c {
-            "gpu_motivos" => format!("max({c})"),
+            "gpu_reasons" => format!("max({c})"),
             _ => format!("cast(round(avg({c})) as integer)"),
         });
         let peaks = PEAKS.map(|c| format!("max({c})"));
         let end = now.div_euclid(60) * 60;
         let tx = self.db.transaction()?;
         let last = |tx: &Connection| {
-            tx.query_row("select max(ts) from minuto", [], |r| r.get::<_, Option<i64>>(0)).map(|t| t.unwrap_or(-60))
+            tx.query_row("select max(ts) from minute", [], |r| r.get::<_, Option<i64>>(0)).map(|t| t.unwrap_or(-60))
         };
         tx.execute(
             &format!(
-                "insert or replace into minuto select ts/60*60, max(boot), count(*), {}, {}
-                 from amostra where ts>=? and ts<? group by ts/60",
+                "insert or replace into minute select ts/60*60, max(boot), count(*), {}, {}
+                 from sample where ts>=? and ts<? group by ts/60",
                 averages.join(","),
                 peaks.join(",")
             ),
@@ -142,9 +142,9 @@ impl Store {
         )?;
         let deletable = last(&tx)?.min(end - DAY);
         while used_bytes(&tx)? > i64::from(cap_mb) * 1_000_000 {
-            let oldest: Option<i64> = tx.query_row("select min(ts) from amostra", [], |r| r.get(0))?;
+            let oldest: Option<i64> = tx.query_row("select min(ts) from sample", [], |r| r.get(0))?;
             let Some(oldest) = oldest.filter(|t| *t < deletable) else { break };
-            tx.execute("delete from amostra where ts<?", [deletable.min(oldest + DAY)])?;
+            tx.execute("delete from sample where ts<?", [deletable.min(oldest + DAY)])?;
         }
         tx.commit()?;
         // Gives pages back a few at a time; the pragma frees one page per step.
@@ -158,7 +158,7 @@ impl Store {
     pub fn gpu_limit(&mut self, watts: f64) -> rusqlite::Result<()> {
         self.db
             .execute(
-                "insert into limite_gpu values(?,?) on conflict(boot) do update set w=excluded.w
+                "insert into gpu_limit values(?,?) on conflict(boot) do update set w=excluded.w
                  where w is not excluded.w",
                 (self.boot, watts),
             )
@@ -169,8 +169,8 @@ impl Store {
         let tx = self.db.transaction()?;
         for name in names {
             tx.execute(
-                "insert into app values(?,?) on conflict(classe) do update set nome=excluded.nome
-                 where nome is not excluded.nome",
+                "insert into app values(?,?) on conflict(class) do update set name=excluded.name
+                 where name is not excluded.name",
                 (&name.0, &name.1),
             )?;
         }
@@ -181,7 +181,7 @@ impl Store {
     pub fn close(&mut self, now: i64, focus: &mut Tracker) -> rusqlite::Result<()> {
         self.flush(now, focus)?;
         self.summarize(now, u32::MAX)?;
-        self.db.execute("update boot set fim='limpo' where id=?", [&self.boot_id]).map(|_| ())
+        self.db.execute("update boot set ending='clean' where id=?", [&self.boot_id]).map(|_| ())
     }
 }
 

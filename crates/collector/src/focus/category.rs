@@ -3,8 +3,8 @@ pub fn category(class: &str) -> &'static str {
     let class = class.to_lowercase();
     let starts = |prefixes: &[&str]| prefixes.iter().any(|p| class.starts_with(p));
     match class.as_str() {
-        "gamescope" => "jogo",
-        _ if starts(&["steam_app_", "steam_proton"]) => "jogo",
+        "gamescope" => "game",
+        _ if starts(&["steam_app_", "steam_proton"]) => "game",
         "steam" | "lutris" | "heroic" | "bottles" => "launcher",
         "firefox"
         | "firefox-esr"
@@ -17,7 +17,7 @@ pub fn category(class: &str) -> &'static str {
         | "brave-browser"
         | "vivaldi"
         | "vivaldi-stable"
-        | "microsoft-edge" => "navegador",
+        | "microsoft-edge" => "browser",
         "code"
         | "code-oss"
         | "vscodium"
@@ -36,7 +36,7 @@ pub fn category(class: &str) -> &'static str {
         | "nvim"
         | "neovide" => "dev",
         _ if starts(&["jetbrains-"]) => "dev",
-        "mpv" | "vlc" | "spotify" | "io.github.celluloid" | "totem" | "clementine" => "mídia",
+        "mpv" | "vlc" | "spotify" | "io.github.celluloid" | "totem" | "clementine" => "media",
         "discord"
         | "vesktop"
         | "webcord"
@@ -47,10 +47,10 @@ pub fn category(class: &str) -> &'static str {
         | "slack"
         | "element"
         | "whatsapp"
-        | "zoom" => "comunicação",
-        "obsidian" | "logseq" | "zotero" | "evince" | "zathura" | "org.pwmt.zathura" => "produtividade",
-        _ if starts(&["libreoffice"]) => "produtividade",
-        _ => "outro",
+        | "zoom" => "communication",
+        "obsidian" | "logseq" | "zotero" | "evince" | "zathura" | "org.pwmt.zathura" => "productivity",
+        _ if starts(&["libreoffice"]) => "productivity",
+        _ => "other",
     }
 }
 
@@ -61,18 +61,18 @@ mod tests {
     #[test]
     fn known_classes_in_any_case_and_the_rest_is_other() {
         for (class, expected) in [
-            ("steam_app_42", "jogo"),
-            ("steam_proton", "jogo"),
-            ("Gamescope", "jogo"),
+            ("steam_app_42", "game"),
+            ("steam_proton", "game"),
+            ("Gamescope", "game"),
             ("Steam", "launcher"),
-            ("Google-chrome", "navegador"),
+            ("Google-chrome", "browser"),
             ("dev.zed.Zed", "dev"),
             ("jetbrains-idea", "dev"),
-            ("Spotify", "mídia"),
-            ("org.telegram.desktop", "comunicação"),
-            ("libreoffice-writer", "produtividade"),
-            ("steamwebhelper", "outro"),
-            ("firefox-something", "outro"),
+            ("Spotify", "media"),
+            ("org.telegram.desktop", "communication"),
+            ("libreoffice-writer", "productivity"),
+            ("steamwebhelper", "other"),
+            ("firefox-something", "other"),
         ] {
             assert_eq!(category(class), expected, "{class}");
         }

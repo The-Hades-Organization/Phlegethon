@@ -7,16 +7,18 @@ use std::{
     time::Duration,
 };
 
-const MIB: u64 = 1 << 20;
+pub const MIB: u64 = 1 << 20;
+pub const GIB: u64 = 1 << 30;
 /// Bigger than any CPU cache, so that the reads reach the RAM, and small enough to give back quickly.
 pub const CHUNK: u64 = 64 * MIB;
 /// Left for the system and the open programs, whatever the size of the RAM.
-pub const RESERVE: u64 = 2048 * MIB;
+pub const RESERVE: u64 = 2 * GIB;
 const SMALLEST: u64 = 512 * MIB;
 /// A few threads fill the memory bus. The count is fixed so that machines and months can be compared.
 const THREADS: u64 = 4;
 const POLL: Duration = Duration::from_millis(100);
-const ODD: u64 = 0x9E37_79B9_7F4A_7C15;
+/// Spreads consecutive numbers over all the bits.
+pub const ODD: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// How much to load: what is available now, minus the reserve and 10% of the whole RAM.
 pub fn amount(total: u64, available: u64) -> Result<u64, String> {
@@ -34,7 +36,7 @@ pub fn amount(total: u64, available: u64) -> Result<u64, String> {
 
 /// `3,4 GB`.
 pub fn gigabytes(bytes: u64) -> String {
-    format!("{:.1} GB", bytes as f64 / (1024 * MIB) as f64).replace('.', ",")
+    format!("{:.1} GB", bytes as f64 / GIB as f64).replace('.', ",")
 }
 
 /// `MemTotal` and `MemAvailable`, in bytes.
@@ -137,8 +139,6 @@ impl Chunk {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const GIB: u64 = 1024 * MIB;
 
     #[test]
     fn it_leaves_the_reserve_and_a_tenth_of_the_ram() {

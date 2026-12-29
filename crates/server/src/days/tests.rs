@@ -17,7 +17,7 @@ fn writer(f: &Fixture) -> Connection {
 fn measure(db: &Connection, ts: i64, n: i64, cpu: i64) {
     for i in 0..n {
         db.execute(
-            "insert into minuto(ts,boot,n,cpu_c,max_cpu_c,cpu_uso,ssd_c,max_ssd_c) values(?,1,12,?,?,50,400,410)",
+            "insert into minute(ts,boot,n,cpu_c,max_cpu_c,cpu_use,ssd_c,max_ssd_c) values(?,1,12,?,?,50,400,410)",
             [ts + i * 60, cpu * 10, cpu * 10 + 20],
         )
         .unwrap();
@@ -25,11 +25,11 @@ fn measure(db: &Connection, ts: i64, n: i64, cpu: i64) {
 }
 
 fn focus(db: &Connection, start: i64, end: i64, app: &str) {
-    db.execute("insert into uso values(?,?,?,'navegador')", rusqlite::params![start, end, app]).unwrap();
+    db.execute("insert into usage values(?,?,?,'browser')", rusqlite::params![start, end, app]).unwrap();
 }
 
 fn opened(db: &Connection, start: i64, end: i64, app: &str) {
-    db.execute("insert into aberto values(?,?,?)", rusqlite::params![start, end, app]).unwrap();
+    db.execute("insert into open_app values(?,?,?)", rusqlite::params![start, end, app]).unwrap();
 }
 
 #[test]
@@ -37,22 +37,22 @@ fn an_open_game_owns_the_minute_even_behind_another_window() {
     let f = fixture(true);
     let (db, t) = (writer(&f), start(&f, DAY) + 36000);
     measure(&db, t, 30, 60);
-    db.execute("insert into app values('steam_app_1','Jogo')", []).unwrap();
+    db.execute("insert into app values('steam_app_1','Some Game')", []).unwrap();
     opened(&db, t, t + 1200, "steam_app_1");
     focus(&db, t, t + 600, "steam_app_1");
     focus(&db, t + 600, t + 1500, "firefox");
     let d = day(&f.app.real, DAY).unwrap().unwrap();
-    assert_eq!(d.ligado_min, 30);
-    let game = &d.usos[0];
-    assert_eq!((game.app.as_str(), game.minutos, game.minutos_foco), ("Jogo", 20.0, 10.0));
-    assert_eq!((game.deteccao, game.total.medidos), (Detection::Processo, 20));
-    assert_eq!(game.em_foco.as_ref().unwrap().medidos, 10);
-    assert_eq!(game.segundo_plano.as_ref().unwrap().medidos, 10);
-    let browser = &d.usos[1];
-    assert_eq!((browser.app.as_str(), browser.minutos, browser.total.medidos), ("firefox", 15.0, 5));
-    assert_eq!((browser.deteccao, &browser.em_foco), (Detection::Foco, &None));
+    assert_eq!(d.on_minutes, 30);
+    let game = &d.usages[0];
+    assert_eq!((game.app.as_str(), game.minutes, game.focus_minutes), ("Some Game", 20.0, 10.0));
+    assert_eq!((game.detection, game.total.measured), (Detection::Process, 20));
+    assert_eq!(game.focused.as_ref().unwrap().measured, 10);
+    assert_eq!(game.background.as_ref().unwrap().measured, 10);
+    let browser = &d.usages[1];
+    assert_eq!((browser.app.as_str(), browser.minutes, browser.total.measured), ("firefox", 15.0, 5));
+    assert_eq!((browser.detection, &browser.focused), (Detection::Focus, &None));
     // Idle excludes the minutes with the game open.
-    assert_eq!(d.ocioso.as_ref().unwrap().minutos, 10);
+    assert_eq!(d.idle.as_ref().unwrap().minutes, 10);
 }
 
 #[test]
@@ -61,11 +61,11 @@ fn a_missing_sensor_is_null_not_zero() {
     let db = writer(&f);
     measure(&db, start(&f, DAY), 10, 60);
     let d = day(&f.app.real, DAY).unwrap().unwrap();
-    let idle = d.ocioso.as_ref().unwrap();
-    assert_eq!((idle.cpu, idle.gpu, idle.ar_externo), (Some(60.0), None, None));
-    assert_eq!((d.metricas.gpu.clone(), d.minutos_acima.gpu80), (None, 0));
-    assert_eq!(d.metricas.cpu, Some(Metric { media: 60.0, p95: 60.0, max: 62.0 }));
-    assert!(compare(&d, &d).iter().all(|i| i.sensor != "gpu" && i.change.ajustado.is_none()));
+    let idle = d.idle.as_ref().unwrap();
+    assert_eq!((idle.cpu, idle.gpu, idle.outdoor), (Some(60.0), None, None));
+    assert_eq!((d.metrics.gpu.clone(), d.minutes_above.gpu80), (None, 0));
+    assert_eq!(d.metrics.cpu, Some(Metric { mean: 60.0, p95: 60.0, max: 62.0 }));
+    assert!(compare(&d, &d).iter().all(|i| i.sensor != "gpu" && i.change.adjusted.is_none()));
 }
 
 #[test]
@@ -76,14 +76,14 @@ fn games_are_compared_by_the_minutes_in_focus() {
         let t = start(&f, date);
         measure(&db, t, 10, cpu);
         measure(&db, t + 600, 10, 40);
-        opened(&db, t, t + 1200, "jogo");
+        opened(&db, t, t + 1200, "some_game");
         if in_focus > 0 {
-            focus(&db, t, t + in_focus, "jogo");
+            focus(&db, t, t + in_focus, "some_game");
         }
     }
     let of = |date| day(&f.app.real, date).unwrap().unwrap();
     let items = compare(&of(DAY), &of("2026-03-11"));
-    assert_eq!((items[0].nome.as_str(), items[0].change.bruto, items[0].minutos), ("jogo", -10.0, (10, 10)));
+    assert_eq!((items[0].name.as_str(), items[0].change.raw, items[0].minutes), ("some_game", -10.0, (10, 10)));
     assert!(compare(&of(DAY), &of("2026-03-12")).is_empty());
 }
 
@@ -115,14 +115,14 @@ fn closed_days_stay_in_memory_until_the_past_changes() {
     let first = parse();
     assert_eq!((kept(), first.as_array().unwrap().len()), (1, 2));
     // Served from memory: a change that never happens in practice is not seen.
-    db.execute("update minuto set cpu_c=990", []).unwrap();
+    db.execute("update minute set cpu_c=990", []).unwrap();
     assert_eq!(parse()[0], first[0]);
     // A boot found to have ended abruptly, and the name of a game learned later, are.
-    db.execute("insert into boot values(1,'a',?,?,'abrupto')", [t, t + 60]).unwrap();
-    assert_eq!(parse()[0]["quedas"].as_array().unwrap().len(), 1);
-    assert_eq!(parse()[0]["usos"][0]["app"], "steam_app_1");
-    db.execute("insert into app values('steam_app_1','Jogo')", []).unwrap();
-    assert_eq!(parse()[0]["usos"][0]["app"], "Jogo");
+    db.execute("insert into boot values(1,'a',?,?,'abrupt')", [t, t + 60]).unwrap();
+    assert_eq!(parse()[0]["outages"].as_array().unwrap().len(), 1);
+    assert_eq!(parse()[0]["usages"][0]["app"], "steam_app_1");
+    db.execute("insert into app values('steam_app_1','Some Game')", []).unwrap();
+    assert_eq!(parse()[0]["usages"][0]["app"], "Some Game");
 }
 
 #[test]

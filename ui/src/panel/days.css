@@ -1,0 +1,48 @@
+/* Motion of the tabs Days and Compare. Everything ends within 450 ms; nothing moves at rest. */
+/* the row under the pointer or with focus */
+.pn-day-list > [data-ring] {
+  border-radius: 0.375rem;
+  box-shadow: inset 0 0 0 1px var(--input);
+  transition: opacity 0.15s;
+}
+.pn-days tbody tr {
+  transition: opacity 0.2s;
+}
+
+/* date in the list <-> date in the header */
+.pn-day-name {
+  view-transition-name: day;
+}
+/* the new screen stays whole below while the old one fades above it: the browser background never shows */
+html[data-opens-day]::view-transition-old(root) {
+  z-index: 1;
+  animation: pn-leave 0.16s ease-out both;
+}
+html[data-opens-day]::view-transition-new(root) {
+  animation: none;
+}
+@keyframes pn-leave {
+  to {
+    opacity: 0;
+  }
+}
+html[data-opens-day]::view-transition-group(day) {
+  animation-duration: 0.36s;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* comparison: the same card changes its values in place */
+.pn-page[aria-busy="true"] > * {
+  opacity: 0.6;
+}
+.pn-page[aria-busy] > * {
+  transition: opacity 0.15s;
+}
+.pn-rail i {
+  transition:
+    left 0.4s var(--smooth),
+    width 0.4s var(--smooth);
+}
+.pn-usage-blocks {
+  margin-top: 1rem;
+}

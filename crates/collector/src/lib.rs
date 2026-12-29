@@ -12,10 +12,9 @@ mod store;
 use anyhow::Context;
 use focus::{Change, Hyprland, Tracker};
 use host::Host;
-use phlegethon_core::{config::Config, paths::DataDir, time};
+use phlegethon_core::{config::Config, legacy, lock::CollectorLock, paths::DataDir, time};
 use phlegethon_sensors::{Machine, Reading, Source};
 use std::{
-    fs::{File, TryLockError},
     path::Path,
     sync::mpsc::{Receiver, channel},
     time::{Duration, Instant},
@@ -32,8 +31,9 @@ const UPKEEP_EVERY: Duration = Duration::from_secs(300);
 /// Collects until SIGTERM or SIGINT, then writes what is pending and marks the boot as cleanly ended.
 pub fn run(data: &DataDir, config: &Config) -> anyhow::Result<()> {
     std::fs::create_dir_all(data.root()).with_context(|| format!("creating {}", data.root().display()))?;
-    let _lock = lock(&data.root().join("coletor.lock"))?;
+    let _lock = CollectorLock::acquire(data)?;
     let stop = Stop::on_signals()?;
+    legacy::migrate(data)?;
     let database = data.database();
     let mut collector = Collector::open(&database, Host::real(), config.storage.cap_mb)?;
     let mut machine = Machine::default();
@@ -50,21 +50,6 @@ pub fn run(data: &DataDir, config: &Config) -> anyhow::Result<()> {
         stop.trigger();
         result
     })
-}
-
-/// Two collectors on one database would double the samples. The kernel drops the lock with the process.
-fn lock(file: &Path) -> anyhow::Result<File> {
-    let lock = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(file)
-        .with_context(|| format!("opening {}", file.display()))?;
-    match lock.try_lock() {
-        Ok(()) => Ok(lock),
-        Err(TryLockError::WouldBlock) => anyhow::bail!("another collector is already using {}", file.display()),
-        Err(TryLockError::Error(e)) => Err(e).with_context(|| format!("locking {}", file.display())),
-    }
 }
 
 /// Runs a periodic task: right away the first time, then once per interval.

@@ -40,5 +40,5 @@ SOFTWARE.
 
 - Components in `ui/src/components/ui/` from [shadcn/ui](https://github.com/shadcn-ui/ui), MIT.
 - PDF reports by [jsPDF](https://github.com/parallax/jsPDF) and [jspdf-autotable](https://github.com/simonbengtsson/jsPDF-AutoTable), MIT. They bring fflate, fast-png, iobuffer and @babel/runtime, MIT, and pako, MIT and Zlib.
-- [Geist](https://github.com/vercel/geist-font), SIL Open Font License 1.1. `ui/src/painel/exportar/fontes/` has two static weights of it, for the PDF. The banner also uses outlines of [Marcellus](https://fonts.google.com/specimen/Marcellus), SIL Open Font License 1.1.
+- [Geist](https://github.com/vercel/geist-font), SIL Open Font License 1.1. `ui/src/panel/export/fonts/` has two static weights of it, for the PDF. The banner also uses outlines of [Marcellus](https://fonts.google.com/specimen/Marcellus), SIL Open Font License 1.1.
 - Outdoor temperature by [Open-Meteo.com](https://open-meteo.com/), CC BY 4.0. It is fetched by your machine, only if you set a location.

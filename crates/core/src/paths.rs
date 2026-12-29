@@ -35,7 +35,7 @@ impl DataDir {
         &self.0
     }
     pub fn database(&self) -> PathBuf {
-        self.0.join("historico.db")
+        self.0.join(crate::db::FILE)
     }
     /// Load-test logs, `log-YYYYMMDD-HHMMSS.csv`.
     pub fn logs(&self) -> PathBuf {
@@ -43,11 +43,14 @@ impl DataDir {
     }
     /// Weather cache, `YYYY-MM-DD.json`.
     pub fn weather(&self) -> PathBuf {
-        self.0.join("clima")
+        self.0.join("weather")
     }
     /// Held with an exclusive `flock` by the running load test, whoever started it.
     pub fn test_lock(&self) -> PathBuf {
-        self.0.join("teste.lock")
+        self.0.join("test.lock")
+    }
+    pub fn collector_lock(&self) -> PathBuf {
+        self.0.join("collector.lock")
     }
     pub fn demo(&self) -> Self {
         Self(self.0.join("demo"))

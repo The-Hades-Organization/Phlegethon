@@ -41,7 +41,8 @@ impl Watchdog {
         });
         let (children, inbox) = channel();
         let theirs = Arc::clone(&shared);
-        let thread = thread::Builder::new().name("vigia".into()).spawn(move || watch(&theirs, &inbox, max_silence))?;
+        let thread =
+            thread::Builder::new().name("watchdog".into()).spawn(move || watch(&theirs, &inbox, max_silence))?;
         Ok(Self { shared, children, thread: Some(thread) })
     }
 

@@ -24,7 +24,7 @@ pub fn run(port: u16, test: bool) -> Result<()> {
 }
 
 fn address(port: u16, test: bool) -> String {
-    format!("http://127.0.0.1:{port}/{}", if test { "?v=testes&iniciar=1" } else { "" })
+    format!("http://127.0.0.1:{port}/{}", if test { "?view=tests&start=1" } else { "" })
 }
 
 /// From the menu there is no terminal to read the error in.
@@ -37,7 +37,7 @@ fn fail(message: &str) -> Result<()> {
 mod tests {
     #[test]
     fn the_test_link_only_opens_the_confirmation() {
-        assert_eq!(super::address(8766, true), "http://127.0.0.1:8766/?v=testes&iniciar=1");
+        assert_eq!(super::address(8766, true), "http://127.0.0.1:8766/?view=tests&start=1");
         assert_eq!(super::address(9000, false), "http://127.0.0.1:9000/");
     }
 }

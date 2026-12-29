@@ -30,10 +30,10 @@ impl Fake {
     }
     fn collector(&self) -> Collector {
         let host = Host { proc: self.path("proc"), steamapps: self.path("steamapps") };
-        Collector::open(&self.path("historico.db"), host, 1000).unwrap()
+        Collector::open(&self.path("history.db"), host, 1000).unwrap()
     }
     fn db(&self) -> Connection {
-        Connection::open(self.path("historico.db")).unwrap()
+        Connection::open(self.path("history.db")).unwrap()
     }
     fn get<T: FromSql>(&self, sql: &str) -> T {
         self.db().query_row(sql, [], |r| r.get(0)).unwrap()
@@ -87,9 +87,7 @@ fn a_sample_lands_in_the_right_columns_and_a_missing_sensor_stays_null() {
     c.store.push(Sample::new(T0 + 5, &Reading::default()));
     c.store.flush(T0 + 5, &mut c.tracker).unwrap();
     let row = |ts: i64| -> Vec<Option<f64>> {
-        fake.db()
-            .query_row("select * from v_amostra where ts=?", [ts], |r| (2..18).map(|i| r.get(i)).collect())
-            .unwrap()
+        fake.db().query_row("select * from v_sample where ts=?", [ts], |r| (2..18).map(|i| r.get(i)).collect()).unwrap()
     };
     let expected =
         [59.7, 12.5, 4200.0, 30.1, 51.0, 2.0, 28.1, 3.0, 4.0, f64::NAN, 128.0, 47.9, 5.0, 6.0, 7.0, 8.0].map(Some);
@@ -105,15 +103,15 @@ fn the_gpu_limit_belongs_to_the_boot_that_read_it() {
     let limited = |w| Reading { gpu: Some(Gpu { power_limit_w: w, ..Default::default() }), ..idle() };
     let (mut c, start) = (fake.collector(), Instant::now());
     c.tick(&idle(), T0, start).unwrap();
-    assert_eq!(fake.get::<i64>("select count(*) from limite_gpu"), 0);
+    assert_eq!(fake.get::<i64>("select count(*) from gpu_limit"), 0);
     for (s, w) in [(300, Some(150.0)), (600, Some(142.5)), (900, None)] {
         c.tick(&limited(w), T0 + s, start + seconds(s as u64)).unwrap();
     }
-    assert_eq!(fake.get::<f64>("select w from limite_gpu l join boot b on b.n=l.boot"), 142.5);
+    assert_eq!(fake.get::<f64>("select w from gpu_limit l join boot b on b.n=l.boot"), 142.5);
     drop(c);
     fake.put("proc/sys/kernel/random/boot_id", "boot-b\n");
     fake.collector().tick(&idle(), T0 + 1200, start).unwrap();
-    assert_eq!(fake.get::<i64>("select count(*) from limite_gpu where boot=(select max(n) from boot)"), 0);
+    assert_eq!(fake.get::<i64>("select count(*) from gpu_limit where boot=(select max(n) from boot)"), 0);
 }
 
 #[test]
@@ -122,7 +120,7 @@ fn idle_samples_wait_for_the_commit_and_loaded_ones_do_not() {
     let (mut c, start) = (fake.collector(), Instant::now());
     let mut written = |s: u64, r: Reading| {
         c.tick(&r, T0 + s as i64, start + seconds(s)).unwrap();
-        fake.get::<i64>("select count(*) from amostra")
+        fake.get::<i64>("select count(*) from sample")
     };
     assert_eq!([0, 5, 10, 15].map(|s| written(s, idle())), [1, 1, 1, 4]);
     assert_eq!([20, 22, 24].map(|s| written(s, busy())), [5, 6, 7]);
@@ -141,7 +139,7 @@ fn only_finished_minutes_are_summarized() {
     c.store.summarize(T0 + 119, 1000).unwrap();
     let row = |ts: i64| {
         fake.db()
-            .query_row("select n,cpu_c,max_cpu_c,gpu_c from v_minuto where ts=?", [ts], |r| {
+            .query_row("select n,cpu_c,max_cpu_c,gpu_c from v_minute where ts=?", [ts], |r| {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?, r.get::<_, Option<f64>>(3)?))
             })
             .ok()
@@ -159,7 +157,7 @@ fn the_cap_drops_old_samples_but_never_the_last_day_nor_a_summary() {
         fake.db()
             .execute(
                 "with recursive t(ts) as (select ?1 union all select ts+5 from t where ts+5<?2)
-                 insert into amostra select ts,1,500,30,4000,300,50,10,300,900,900,40,1,450,90,90,8000,0 from t",
+                 insert into sample select ts,1,500,30,4000,300,50,10,300,900,900,40,1,450,90,90,8000,0 from t",
                 [from, to],
             )
             .unwrap();
@@ -167,12 +165,12 @@ fn the_cap_drops_old_samples_but_never_the_last_day_nor_a_summary() {
     let day = 86400;
     fill(T0 - 3 * day, T0);
     c.store.summarize(T0, 1000).unwrap();
-    let all: i64 = fake.get("select count(*) from amostra");
+    let all: i64 = fake.get("select count(*) from sample");
     assert_eq!(all, 3 * day / 5, "below the cap nothing goes away");
     // One day alone is already above 0 MB, so this deletes as much as it is allowed to.
     c.store.summarize(T0, 0).unwrap();
-    assert_eq!(fake.get::<i64>("select min(ts) from amostra"), T0 - day);
-    assert_eq!(fake.get::<i64>("select count(*) from minuto"), 3 * day / 60);
+    assert_eq!(fake.get::<i64>("select min(ts) from sample"), T0 - day);
+    assert_eq!(fake.get::<i64>("select count(*) from minute"), 3 * day / 60);
 }
 
 #[test]
@@ -181,19 +179,19 @@ fn a_boot_without_an_end_becomes_abrupt_and_a_clean_one_stays_clean() {
     drop(fake.collector()); // the power goes out
     fake.put("proc/sys/kernel/random/boot_id", "boot-b\n");
     let mut c = fake.collector();
-    let end = |id: &str| fake.get::<Option<String>>(&format!("select fim from boot where id='{id}'"));
-    assert_eq!((end("boot-a").as_deref(), end("boot-b")), (Some("abrupto"), None));
+    let end = |id: &str| fake.get::<Option<String>>(&format!("select ending from boot where id='{id}'"));
+    assert_eq!((end("boot-a").as_deref(), end("boot-b")), (Some("abrupt"), None));
     c.store.push(Sample::new(T0, &idle()));
     c.store.close(T0, &mut c.tracker).unwrap();
     drop(c);
-    assert_eq!(fake.get::<i64>("select boot from amostra"), 2);
+    assert_eq!(fake.get::<i64>("select boot from sample"), 2);
     // A restart in the same boot reopens it instead of creating another one.
     let mut c = fake.collector();
     assert_eq!(end("boot-b"), None);
     c.store.close(T0, &mut c.tracker).unwrap();
     fake.put("proc/sys/kernel/random/boot_id", "boot-c\n");
     fake.collector();
-    assert_eq!((end("boot-b").as_deref(), fake.get::<i64>("select count(*) from boot")), (Some("limpo"), 3));
+    assert_eq!((end("boot-b").as_deref(), fake.get::<i64>("select count(*) from boot")), (Some("clean"), 3));
 }
 
 #[test]
@@ -217,23 +215,23 @@ fn stopping_writes_what_is_pending() {
         c.collect(&mut source, &stop).unwrap();
     });
     assert_eq!(source.0, 2, "the reference reading and one sample");
-    assert_eq!(fake.get::<i64>("select count(*) from amostra"), 2);
-    assert_eq!(fake.get::<String>("select fim from boot"), "limpo");
+    assert_eq!(fake.get::<i64>("select count(*) from sample"), 2);
+    assert_eq!(fake.get::<String>("select ending from boot"), "clean");
 }
 
 #[test]
 fn a_database_failure_keeps_up_to_an_hour_of_samples() {
     let fake = Fake::new();
     let (mut c, start) = (fake.collector(), Instant::now());
-    fake.db().execute("alter table amostra rename to away", []).unwrap();
+    fake.db().execute("alter table sample rename to away", []).unwrap();
     for i in 0..800 {
         let result = c.tick(&idle(), T0 + i * 5, start + seconds(i as u64 * 5));
         assert!(result.is_err(), "sample {i}");
     }
-    fake.db().execute("alter table away rename to amostra", []).unwrap();
+    fake.db().execute("alter table away rename to sample", []).unwrap();
     c.tick(&idle(), T0 + 4000, start + seconds(4000)).unwrap();
-    assert_eq!(fake.get::<i64>("select count(*) from amostra"), 720);
-    assert_eq!(fake.get::<i64>("select max(ts) from amostra"), T0 + 4000);
+    assert_eq!(fake.get::<i64>("select count(*) from sample"), 720);
+    assert_eq!(fake.get::<i64>("select max(ts) from sample"), T0 + 4000);
 }
 
 #[test]
@@ -255,7 +253,7 @@ fn a_steam_game_is_one_session_with_a_name() {
     c.tick(&idle(), T0 + 32, start + seconds(32)).unwrap();
     let rows: Vec<(String, i64, i64)> = fake
         .db()
-        .prepare("select nome, inicio, fim from aberto join app on classe=app")
+        .prepare("select name, started, ended from open_app join app on class=app")
         .unwrap()
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .unwrap()
@@ -265,17 +263,7 @@ fn a_steam_game_is_one_session_with_a_name() {
     // Closed and opened again: another session.
     fs::remove_dir_all(fake.path("proc/10")).unwrap();
     c.tick(&idle(), T0 + 64, start + seconds(64)).unwrap();
-    assert_eq!(fake.get::<i64>("select count(*) from aberto"), 2);
-}
-
-#[test]
-fn two_collectors_cannot_share_a_database() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("coletor.lock");
-    let first = lock(&file).unwrap();
-    assert!(lock(&file).unwrap_err().to_string().contains("another collector"));
-    drop(first);
-    assert!(lock(&file).is_ok());
+    assert_eq!(fake.get::<i64>("select count(*) from open_app"), 2);
 }
 
 #[test]
@@ -288,7 +276,7 @@ fn focus_sessions_reach_the_table_with_each_commit() {
     let rows = || -> Vec<(i64, i64, String, String)> {
         let db = fake.db();
         let mut query =
-            db.prepare("select inicio-1800000000,fim-1800000000,app,categoria from uso order by 1").unwrap();
+            db.prepare("select started-1800000000,ended-1800000000,app,category from usage order by 1").unwrap();
         let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
         rows.collect::<Result<_, _>>().unwrap()
     };
@@ -304,10 +292,10 @@ fn focus_sessions_reach_the_table_with_each_commit() {
     assert_eq!(rows(), [row(0, 15, "kitty", "dev")]);
     tick(20, Some("steam_app_42"));
     tick(30, None);
-    assert_eq!(rows(), [row(0, 20, "kitty", "dev"), row(20, 30, "steam_app_42", "jogo")]);
+    assert_eq!(rows(), [row(0, 20, "kitty", "dev"), row(20, 30, "steam_app_42", "game")]);
     tick(35, Some(""));
     c.follow_focus(T0 + 40);
     c.store.close(T0 + 40, &mut c.tracker).unwrap();
-    assert_eq!(rows()[1], row(20, 35, "steam_app_42", "jogo"));
+    assert_eq!(rows()[1], row(20, 35, "steam_app_42", "game"));
     assert_eq!(c.store.last_focus().unwrap(), T0 + 35);
 }

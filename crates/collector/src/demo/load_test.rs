@@ -108,7 +108,7 @@ impl LoadTest {
             };
             let time = time::format(ts, week.tz);
             if s.first {
-                writeln!(csv, "# {time} INICIANDO {}", s.phase)?;
+                writeln!(csv, "# {time} {} {}", testlog::STARTING, s.phase)?;
                 if s.ram > 0.0 {
                     writeln!(csv, "# {time} {} {}: até 3,2 GB de RAM", testlog::AMOUNT, s.phase)?;
                 }
@@ -131,7 +131,7 @@ impl LoadTest {
                 300.0 + 126_000.0 * s.disk
             )?;
             if s.last {
-                writeln!(csv, "# {time} SOLTANDO {0}\n# {time} FIM {0}", s.phase)?;
+                writeln!(csv, "# {time} {} {2}\n# {time} {} {2}", testlog::RELEASING, testlog::END, s.phase)?;
             }
             lines.push(line);
         }
