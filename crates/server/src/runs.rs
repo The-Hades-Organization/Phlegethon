@@ -6,15 +6,16 @@ use crate::{
 };
 use phlegethon_core::{
     config::Location,
+    legacy,
     testlog::{self, PHASES},
     time,
 };
 use serde::Serialize;
 
-/// `local` in the API.
+/// `place` in the API.
 #[derive(Clone, Debug, Serialize)]
 pub struct Place {
-    cidade: String,
+    city: String,
     lat: f64,
     lon: f64,
     tz: String,
@@ -22,7 +23,7 @@ pub struct Place {
 
 impl From<&Location> for Place {
     fn from(l: &Location) -> Self {
-        Self { cidade: l.city.clone(), lat: l.latitude, lon: l.longitude, tz: l.timezone.clone() }
+        Self { city: l.city.clone(), lat: l.latitude, lon: l.longitude, tz: l.timezone.clone() }
     }
 }
 
@@ -32,66 +33,65 @@ impl From<&Location> for Place {
 pub struct Sample {
     /// Seconds since the first line.
     pub t: i64,
-    pub hora: String,
-    pub fase: String,
+    pub time: String,
+    pub phase: String,
     pub cpu: Option<f64>,
     pub ssd: Option<f64>,
     pub gpu: Option<f64>,
     pub gpu_w: Option<f64>,
-    pub gpu_uso: Option<f64>,
+    pub gpu_use: Option<f64>,
     pub apu_w: Option<f64>,
     pub ram_mb: Option<f64>,
-    pub ssd_lido_kbs: Option<f64>,
-    pub ssd_gravado_kbs: Option<f64>,
+    pub ssd_read_kbs: Option<f64>,
+    pub ssd_written_kbs: Option<f64>,
     #[serde(skip)]
     ts: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Event {
-    pub hora: String,
-    pub texto: String,
+    pub time: String,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Log {
-    pub leituras: Vec<Sample>,
-    pub eventos: Vec<Event>,
-    #[serde(rename = "final")]
+    pub samples: Vec<Sample>,
+    pub events: Vec<Event>,
     pub ending: String,
     /// Seconds since the file last changed.
-    pub idade: f64,
+    pub age: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
-    Rodando,
-    Concluido,
-    Abortado,
-    Interrompido,
-    SemFim,
+    Running,
+    Done,
+    Aborted,
+    Interrupted,
+    NoEnd,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PhaseSummary {
-    pub fase: String,
+    pub phase: String,
     pub n: usize,
-    pub esperado: usize,
-    pub completa: bool,
+    pub expected: usize,
+    pub complete: bool,
     pub cpu: Option<f64>,
     pub gpu: Option<f64>,
     pub ssd: Option<f64>,
     pub gpu_w: Option<f64>,
     pub apu_w: Option<f64>,
-    pub pico_cpu: Option<f64>,
-    pub pico_gpu: Option<f64>,
-    pub pico_ssd: Option<f64>,
-    pub ssd_lido_kbs: Option<f64>,
-    pub ssd_gravado_kbs: Option<f64>,
+    pub peak_cpu: Option<f64>,
+    pub peak_gpu: Option<f64>,
+    pub peak_ssd: Option<f64>,
+    pub ssd_read_kbs: Option<f64>,
+    pub ssd_written_kbs: Option<f64>,
     /// How much RAM or disk the phase was given, as the log has it.
-    pub carga: Option<String>,
+    pub load: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -107,24 +107,24 @@ pub struct Peaks {
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub id: String,
-    pub inicio: String,
-    pub fim: String,
-    pub duracao: i64,
+    pub start: String,
+    pub end: String,
+    pub duration: i64,
     pub status: Status,
-    pub detalhe: String,
-    pub validacao: bool,
-    pub ultima_fase: String,
-    pub clima: Option<weather::Reading>,
-    pub fases: Vec<PhaseSummary>,
+    pub detail: String,
+    pub validation: bool,
+    pub last_phase: String,
+    pub weather: Option<weather::Reading>,
+    pub phases: Vec<PhaseSummary>,
     /// Phases this machine had no room for, with the reason.
-    pub puladas: Vec<Skipped>,
-    pub picos: Peaks,
+    pub skipped: Vec<Skipped>,
+    pub peaks: Peaks,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Skipped {
-    pub fase: String,
-    pub motivo: String,
+    pub phase: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -136,17 +136,17 @@ pub struct Item {
 
 #[derive(Debug, Serialize)]
 pub struct PhaseChange {
-    pub fase: String,
-    pub parcial: bool,
-    pub itens: Vec<Item>,
+    pub phase: String,
+    pub partial: bool,
+    pub items: Vec<Item>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Comparison {
-    pub de: String,
-    pub para: String,
-    pub ambiente: Option<f64>,
-    pub fases: Vec<PhaseChange>,
+    pub from: String,
+    pub to: String,
+    pub outdoor: Option<f64>,
+    pub phases: Vec<PhaseChange>,
 }
 
 /// Phase names and lengths, as `[name, seconds]`.
@@ -193,17 +193,18 @@ fn dated(line: &str) -> bool {
 fn parse(text: &str, age: f64, source: &Source) -> Log {
     // A power cut can leave a block of NULs at the end of the file.
     let text = text.replace('\0', "");
-    let mut log = Log { leituras: Vec::new(), eventos: Vec::new(), ending: String::new(), idade: age };
+    let mut log = Log { samples: Vec::new(), events: Vec::new(), ending: String::new(), age };
     let mut start = None;
     for line in text.split('\n') {
         if let Some(note) = line.strip_prefix("# ") {
             if dated(note) {
-                let (hora, texto) = (note.get(..19).unwrap_or(note), note.get(20..).unwrap_or(""));
-                log.eventos.push(Event { hora: hora.into(), texto: texto.into() });
-            } else if log.ending.is_empty()
-                && [testlog::DONE, testlog::ABORTED, testlog::INTERRUPTED].iter().any(|w| note.starts_with(w))
-            {
-                log.ending = note.into();
+                let (time, text) = (note.get(..19).unwrap_or(note), note.get(20..).unwrap_or(""));
+                log.events.push(Event { time: time.into(), text: legacy::event(text).into() });
+            } else if log.ending.is_empty() {
+                let note = legacy::ending(note);
+                if [testlog::DONE, testlog::ABORTED, testlog::INTERRUPTED].iter().any(|w| note.starts_with(w)) {
+                    log.ending = note.into();
+                }
             }
         } else if dated(line) {
             // The last line can be cut short by a crash.
@@ -213,19 +214,19 @@ fn parse(text: &str, age: f64, source: &Source) -> Log {
                 let x: Option<f64> = columns.get(i).and_then(|c| c.trim().parse().ok());
                 x.filter(|x| x.is_finite())
             };
-            log.leituras.push(Sample {
+            log.samples.push(Sample {
                 t: ts - *start.get_or_insert(ts),
-                hora: columns[0].into(),
-                fase: columns[1].into(),
+                time: columns[0].into(),
+                phase: legacy::phase(columns[1]).into(),
                 cpu: number(2),
                 ssd: number(3),
                 gpu: number(4),
                 gpu_w: number(5),
-                gpu_uso: number(6),
+                gpu_use: number(6),
                 apu_w: number(8),
                 ram_mb: number(9),
-                ssd_lido_kbs: number(10),
-                ssd_gravado_kbs: number(11),
+                ssd_read_kbs: number(10),
+                ssd_written_kbs: number(11),
                 ts,
             });
         }
@@ -235,77 +236,77 @@ fn parse(text: &str, age: f64, source: &Source) -> Log {
 
 /// `(phase, text)` of the events `<word> <phase>: <text>`.
 fn notes<'a>(log: &'a Log, word: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
-    log.eventos.iter().filter_map(move |e| e.texto.strip_prefix(word)?.trim_start().split_once(": "))
+    log.events.iter().filter_map(move |e| e.text.strip_prefix(word)?.trim_start().split_once(": "))
 }
 
 pub fn summary(source: &Source, id: &str, log: &Log) -> Option<Run> {
-    let samples = &log.leituras;
+    let samples = &log.samples;
     let (first, last) = (samples.first()?, samples.last()?);
     let done = log.ending.starts_with(testlog::DONE);
     let status = if done {
-        Status::Concluido
+        Status::Done
     } else if log.ending.starts_with(testlog::ABORTED) {
-        Status::Abortado
+        Status::Aborted
     } else if !log.ending.is_empty() {
-        Status::Interrompido
-    } else if log.idade < 20.0 {
-        Status::Rodando
+        Status::Interrupted
+    } else if log.age < 20.0 {
+        Status::Running
     } else {
-        Status::SemFim
+        Status::NoEnd
     };
     let detail = match status {
-        Status::SemFim => "O log parou sem registro de fim: travamento ou perda de energia",
+        Status::NoEnd => "O log parou sem registro de fim: travamento ou perda de energia",
         _ => &log.ending,
     };
     let mut names: Vec<&str> = Vec::new();
     for s in samples {
-        if !names.contains(&s.fase.as_str()) {
-            names.push(&s.fase);
+        if !names.contains(&s.phase.as_str()) {
+            names.push(&s.phase);
         }
     }
     let phases = names
         .iter()
         .map(|name| {
-            let all: Vec<&Sample> = samples.iter().filter(|s| s.fase == *name).collect();
+            let all: Vec<&Sample> = samples.iter().filter(|s| s.phase == *name).collect();
             // Steady state: the last 20 readings of the phase.
             let steady = &all[all.len().saturating_sub(20)..];
             let average = |f: fn(&Sample) -> Option<f64>| mean(steady.iter().filter_map(|s| f(s)));
             let peak = |f: fn(&Sample) -> Option<f64>| max(all.iter().filter_map(|s| f(s)));
             PhaseSummary {
-                fase: (*name).into(),
+                phase: (*name).into(),
                 n: all.len(),
-                esperado: PHASES.iter().find(|p| p.name == *name).map_or(all.len(), |p| p.seconds as usize),
-                completa: last.fase != *name || done,
+                expected: PHASES.iter().find(|p| p.name == *name).map_or(all.len(), |p| p.seconds as usize),
+                complete: last.phase != *name || done,
                 cpu: average(|s| s.cpu),
                 gpu: average(|s| s.gpu),
                 ssd: average(|s| s.ssd),
                 gpu_w: average(|s| s.gpu_w),
                 apu_w: average(|s| s.apu_w),
-                pico_cpu: peak(|s| s.cpu),
-                pico_gpu: peak(|s| s.gpu),
-                pico_ssd: peak(|s| s.ssd),
-                ssd_lido_kbs: average(|s| s.ssd_lido_kbs),
-                ssd_gravado_kbs: average(|s| s.ssd_gravado_kbs),
-                carga: notes(log, testlog::AMOUNT).find(|(phase, _)| phase == name).map(|(_, text)| text.into()),
+                peak_cpu: peak(|s| s.cpu),
+                peak_gpu: peak(|s| s.gpu),
+                peak_ssd: peak(|s| s.ssd),
+                ssd_read_kbs: average(|s| s.ssd_read_kbs),
+                ssd_written_kbs: average(|s| s.ssd_written_kbs),
+                load: notes(log, testlog::AMOUNT).find(|(phase, _)| phase == name).map(|(_, text)| text.into()),
             }
         })
         .collect();
     let peak = |f: fn(&Sample) -> Option<f64>| max(samples.iter().filter_map(f));
     Some(Run {
         id: id.into(),
-        inicio: first.hora.clone(),
-        fim: last.hora.clone(),
-        duracao: last.t,
+        start: first.time.clone(),
+        end: last.time.clone(),
+        duration: last.t,
         status,
-        detalhe: detail.into(),
-        validacao: samples.iter().all(|s| s.fase == "validacao"),
-        ultima_fase: last.fase.clone(),
-        clima: source.weather.at(&[samples[samples.len() / 2].ts]).0.pop().flatten(),
-        fases: phases,
-        puladas: notes(log, testlog::SKIPPED)
-            .map(|(phase, why)| Skipped { fase: phase.into(), motivo: why.into() })
+        detail: detail.into(),
+        validation: samples.iter().all(|s| s.phase == "validation"),
+        last_phase: last.phase.clone(),
+        weather: source.weather.at(&[samples[samples.len() / 2].ts]).0.pop().flatten(),
+        phases,
+        skipped: notes(log, testlog::SKIPPED)
+            .map(|(phase, why)| Skipped { phase: phase.into(), reason: why.into() })
             .collect(),
-        picos: Peaks { cpu: peak(|s| s.cpu), gpu: peak(|s| s.gpu), ssd: peak(|s| s.ssd), gpu_w: peak(|s| s.gpu_w) },
+        peaks: Peaks { cpu: peak(|s| s.cpu), gpu: peak(|s| s.gpu), ssd: peak(|s| s.ssd), gpu_w: peak(|s| s.gpu_w) },
     })
 }
 
@@ -317,7 +318,7 @@ pub fn run(source: &Source, id: &str) -> anyhow::Result<Option<Run>> {
 pub fn list(source: &Source) -> anyhow::Result<Vec<Run>> {
     let mut runs = Vec::new();
     for id in ids(source)? {
-        runs.extend(run(source, &id)?.filter(|r| !r.validacao));
+        runs.extend(run(source, &id)?.filter(|r| !r.validation));
     }
     Ok(runs)
 }
@@ -326,13 +327,13 @@ pub fn list(source: &Source) -> anyhow::Result<Vec<Run>> {
 ///
 /// A phase starts with the heat of the one before it, so both runs must have come from the same phase.
 pub fn compare(a: &Run, b: &Run) -> Comparison {
-    let air = a.clima.as_ref().zip(b.clima.as_ref()).map(|(a, b)| tenth(b.temp - a.temp));
+    let air = a.weather.as_ref().zip(b.weather.as_ref()).map(|(a, b)| tenth(b.temp - a.temp));
     let phases = b
-        .fases
+        .phases
         .iter()
         .filter_map(|after| {
-            let before = a.fases.iter().find(|p| p.fase == after.fase)?;
-            if before.n.min(after.n) < 15 || came_from(a, &after.fase) != came_from(b, &after.fase) {
+            let before = a.phases.iter().find(|p| p.phase == after.phase)?;
+            if before.n.min(after.n) < 15 || came_from(a, &after.phase) != came_from(b, &after.phase) {
                 return None;
             }
             let sensors =
@@ -341,15 +342,15 @@ pub fn compare(a: &Run, b: &Run) -> Comparison {
                 .into_iter()
                 .filter_map(|(sensor, x, y)| Some(Item { sensor, change: Change::new(x?, y?, air) }))
                 .collect();
-            Some(PhaseChange { fase: after.fase.clone(), parcial: !before.completa || !after.completa, itens: items })
+            Some(PhaseChange { phase: after.phase.clone(), partial: !before.complete || !after.complete, items })
         })
         .collect();
-    Comparison { de: a.id.clone(), para: b.id.clone(), ambiente: air, fases: phases }
+    Comparison { from: a.id.clone(), to: b.id.clone(), outdoor: air, phases }
 }
 
 fn came_from<'a>(run: &'a Run, phase: &str) -> Option<&'a str> {
-    let at = run.fases.iter().position(|p| p.fase == phase)?;
-    Some(&run.fases[at.checked_sub(1)?].fase)
+    let at = run.phases.iter().position(|p| p.phase == phase)?;
+    Some(&run.phases[at.checked_sub(1)?].phase)
 }
 
 #[cfg(test)]
@@ -358,7 +359,7 @@ mod tests {
     use crate::http::tests::fixture;
 
     fn log(lines: &[(&str, usize, i32)], ending: &str) -> String {
-        let mut text = format!("{}\n# 2026-12-28 10:00:00 INICIANDO repouso\n", testlog::HEADER);
+        let mut text = format!("{}\n# 2026-12-28 10:00:00 STARTING idle\n", testlog::HEADER);
         let mut n = 0;
         for (phase, count, cpu) in lines {
             for _ in 0..*count {
@@ -373,20 +374,20 @@ mod tests {
     #[test]
     fn a_log_without_an_ending_is_never_called_finished() {
         let f = fixture(true);
-        let text = log(&[("repouso", 30, 50), ("cpu", 40, 70)], "2026-12-28 10:02:00,cpu,7\0\0\0");
+        let text = log(&[("idle", 30, 50), ("cpu", 40, 70)], "2026-12-28 10:02:00,cpu,7\0\0\0");
         let cut = parse(&text, 100.0, &f.app.real);
-        assert_eq!(cut.leituras.len(), 70);
+        assert_eq!(cut.samples.len(), 70);
         let run = summary(&f.app.real, "x", &cut).unwrap();
-        assert_eq!((run.status, run.ultima_fase.as_str(), run.duracao), (Status::SemFim, "cpu", 69));
-        assert_eq!((run.fases[0].completa, run.fases[1].completa), (true, false));
-        assert_eq!((run.fases[1].n, run.fases[1].esperado), (40, 120));
+        assert_eq!((run.status, run.last_phase.as_str(), run.duration), (Status::NoEnd, "cpu", 69));
+        assert_eq!((run.phases[0].complete, run.phases[1].complete), (true, false));
+        assert_eq!((run.phases[1].n, run.phases[1].expected), (40, 120));
         let status = |ending: &str, age: f64| {
             summary(&f.app.real, "x", &parse(&log(&[("cpu", 20, 70)], ending), age, &f.app.real)).unwrap().status
         };
-        assert_eq!(status("", 5.0), Status::Rodando);
-        assert_eq!(status("# CONCLUIDO | picos", 5.0), Status::Concluido);
-        assert_eq!(status("# ABORTADO: CPU chegou a 90C", 99.0), Status::Abortado);
-        assert_eq!(status("# INTERROMPIDO pelo usuario", 99.0), Status::Interrompido);
+        assert_eq!(status("", 5.0), Status::Running);
+        assert_eq!(status("# DONE | picos", 5.0), Status::Done);
+        assert_eq!(status("# ABORTED: CPU chegou a 90C", 99.0), Status::Aborted);
+        assert_eq!(status("# INTERRUPTED pelo usuario", 99.0), Status::Interrupted);
     }
 
     #[test]
@@ -395,50 +396,50 @@ mod tests {
         let line = |s: i32| format!("2026-12-28 10:00:{s:02},cpu,60,,,,,,\n");
         let text: String = (0..20).map(line).collect();
         let run = summary(&f.app.real, "x", &parse(&text, 99.0, &f.app.real)).unwrap();
-        assert_eq!((run.fases[0].cpu, run.fases[0].gpu, run.picos.gpu_w), (Some(60.0), None, None));
+        assert_eq!((run.phases[0].cpu, run.phases[0].gpu, run.peaks.gpu_w), (Some(60.0), None, None));
         let c = compare(&run, &run);
-        assert_eq!(c.fases[0].itens.iter().map(|i| i.sensor).collect::<Vec<_>>(), ["cpu"]);
-        assert_eq!((c.ambiente, c.fases[0].itens[0].change.ajustado), (None, None));
+        assert_eq!(c.phases[0].items.iter().map(|i| i.sensor).collect::<Vec<_>>(), ["cpu"]);
+        assert_eq!((c.outdoor, c.phases[0].items[0].change.adjusted), (None, None));
     }
 
     #[test]
     fn a_phase_that_came_after_another_one_is_not_compared() {
         let f = fixture(true);
         let of = |phases: &[(&str, usize, i32)]| {
-            summary(&f.app.real, "x", &parse(&log(phases, "# CONCLUIDO"), 99.0, &f.app.real)).unwrap()
+            summary(&f.app.real, "x", &parse(&log(phases, "# DONE"), 99.0, &f.app.real)).unwrap()
         };
-        let old = of(&[("picos", 20, 80), ("resfriamento", 20, 60)]);
-        let new = of(&[("picos", 20, 80), ("ram", 20, 65), ("ssd", 20, 60), ("resfriamento", 20, 50)]);
-        let names = |c: Comparison| c.fases.into_iter().map(|p| p.fase).collect::<Vec<_>>();
-        assert_eq!(names(compare(&old, &new)), ["picos"]);
-        assert_eq!(names(compare(&new, &new)), ["picos", "ram", "ssd", "resfriamento"]);
+        let old = of(&[("bursts", 20, 80), ("cooldown", 20, 60)]);
+        let new = of(&[("bursts", 20, 80), ("ram", 20, 65), ("ssd", 20, 60), ("cooldown", 20, 50)]);
+        let names = |c: Comparison| c.phases.into_iter().map(|p| p.phase).collect::<Vec<_>>();
+        assert_eq!(names(compare(&old, &new)), ["bursts"]);
+        assert_eq!(names(compare(&new, &new)), ["bursts", "ram", "ssd", "cooldown"]);
     }
 
     #[test]
     fn the_amounts_the_rates_and_the_skipped_phases_are_read() {
         let f = fixture(true);
         let mut text = String::from(
-            "# 2026-12-28 10:00:00 PULANDO ram: só há 1,0 GB: pouco\n# 2026-12-28 10:00:00 INICIANDO ssd\n",
+            "# 2026-12-28 10:00:00 SKIPPING ram: só há 1,0 GB: pouco\n# 2026-12-28 10:00:00 STARTING ssd\n",
         );
-        text += "# 2026-12-28 10:00:00 CARGA ssd: arquivo de 2,0 GB\n";
+        text += "# 2026-12-28 10:00:00 LOAD ssd: arquivo de 2,0 GB\n";
         text += "2026-12-28 10:00:01,ssd,60,40,50,12.5,8,Not Active,30,3900,2000000,140000\n";
         // An older log has fewer columns.
-        text += "2026-12-28 10:00:02,resfriamento,60,40,50,12.5,8,Not Active,30\n";
+        text += "2026-12-28 10:00:02,cooldown,60,40,50,12.5,8,Not Active,30\n";
         let run = summary(&f.app.real, "x", &parse(&text, 99.0, &f.app.real)).unwrap();
-        assert_eq!(run.puladas, [Skipped { fase: "ram".into(), motivo: "só há 1,0 GB: pouco".into() }]);
-        assert_eq!(run.fases[0].carga.as_deref(), Some("arquivo de 2,0 GB"));
-        assert_eq!((run.fases[0].ssd_lido_kbs, run.fases[0].ssd_gravado_kbs), (Some(2e6), Some(14e4)));
-        assert_eq!((run.fases[1].ssd_lido_kbs, run.fases[1].carga.as_deref()), (None, None));
+        assert_eq!(run.skipped, [Skipped { phase: "ram".into(), reason: "só há 1,0 GB: pouco".into() }]);
+        assert_eq!(run.phases[0].load.as_deref(), Some("arquivo de 2,0 GB"));
+        assert_eq!((run.phases[0].ssd_read_kbs, run.phases[0].ssd_written_kbs), (Some(2e6), Some(14e4)));
+        assert_eq!((run.phases[1].ssd_read_kbs, run.phases[1].load.as_deref()), (None, None));
     }
 
     #[test]
     fn short_phases_are_not_compared() {
         let f = fixture(true);
         let of = |n| {
-            let text = log(&[("repouso", 14, 50), ("cpu", n, 70)], "");
+            let text = log(&[("idle", 14, 50), ("cpu", n, 70)], "");
             summary(&f.app.real, "x", &parse(&text, 99.0, &f.app.real)).unwrap()
         };
-        assert_eq!(compare(&of(20), &of(20)).fases.len(), 1);
-        assert_eq!(compare(&of(20), &of(14)).fases.len(), 0);
+        assert_eq!(compare(&of(20), &of(20)).phases.len(), 1);
+        assert_eq!(compare(&of(20), &of(14)).phases.len(), 0);
     }
 }

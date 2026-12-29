@@ -23,18 +23,19 @@ const RENEW_MS: f64 = 1_800_000.0;
 const RETRY: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Reading {
     pub temp: f64,
-    pub umidade: Option<f64>,
-    pub sensacao: Option<f64>,
-    pub fonte: String,
+    pub humidity: Option<f64>,
+    pub feels_like: Option<f64>,
+    pub source: String,
 }
 
 #[derive(Deserialize)]
 struct Day {
     /// When it was fetched, in ms.
-    obtido: f64,
-    fonte: Option<String>,
+    fetched: f64,
+    source: Option<String>,
     hourly: Hourly,
 }
 
@@ -101,7 +102,7 @@ impl Weather {
                 }
                 let reading = day.as_ref().and_then(|d| d.at(&local));
                 settled &= self.location.is_none()
-                    || (reading.is_some() && day.as_ref().is_some_and(|d| d.obtido >= settled_ms(ts)));
+                    || (reading.is_some() && day.as_ref().is_some_and(|d| d.fetched >= settled_ms(ts)));
                 reading
             })
             .collect();
@@ -136,7 +137,7 @@ impl Weather {
 
     fn stale(&self, day: Option<&Day>, ts: i64) -> bool {
         self.location.is_some()
-            && day.is_none_or(|d| d.obtido < settled_ms(ts) && now_ms() as f64 - d.obtido > RENEW_MS)
+            && day.is_none_or(|d| d.fetched < settled_ms(ts) && now_ms() as f64 - d.fetched > RENEW_MS)
     }
 
     fn fetch(&self, date: &str, ts: i64) -> Option<Day> {
@@ -184,7 +185,7 @@ impl Weather {
     fn store(&self, date: &str, body: &[u8]) -> anyhow::Result<Day> {
         let mut answer: serde_json::Value = serde_json::from_slice(body)?;
         let hourly = answer.get_mut("hourly").context("answer without hourly data")?.take();
-        let text = serde_json::to_vec(&serde_json::json!({ "obtido": now_ms(), "hourly": hourly }))?;
+        let text = serde_json::to_vec(&serde_json::json!({ "fetched": now_ms(), "hourly": hourly }))?;
         let day = serde_json::from_slice(&text)?;
         let saved = std::fs::create_dir_all(&self.dir).and_then(|()| {
             let n = self.writes.fetch_add(1, Ordering::Relaxed);
@@ -211,9 +212,9 @@ impl Day {
         };
         Some(Reading {
             temp: value(&self.hourly.temperature_2m)?,
-            umidade: value(&self.hourly.relative_humidity_2m).map(round),
-            sensacao: value(&self.hourly.apparent_temperature),
-            fonte: self.fonte.clone().unwrap_or_else(|| "Open-Meteo".into()),
+            humidity: value(&self.hourly.relative_humidity_2m).map(round),
+            feels_like: value(&self.hourly.apparent_temperature),
+            source: self.source.clone().unwrap_or_else(|| "Open-Meteo".into()),
         })
     }
 }
@@ -271,13 +272,13 @@ mod tests {
     fn fetches_once_interpolates_and_sends_only_the_place() {
         let dir = tempfile::tempdir().unwrap();
         let (url, requests) = fake("200 OK");
-        let w = Weather::new(dir.path().join("clima"), Some(place()), sao_paulo()).served_by(&url);
+        let w = Weather::new(dir.path().join("weather"), Some(place()), sao_paulo()).served_by(&url);
         let ts = time::parse("2026-01-10 10:30:00", &sao_paulo()).unwrap();
         for _ in 0..2 {
             let (got, settled) = w.at(&[ts, ts + 1800]);
             let first = got[0].clone().unwrap();
-            assert_eq!((first.temp, first.umidade, first.sensacao), (10.5, Some(11.0), Some(10.5)));
-            assert_eq!(first.fonte, "Open-Meteo");
+            assert_eq!((first.temp, first.humidity, first.feels_like), (10.5, Some(11.0), Some(10.5)));
+            assert_eq!(first.source, "Open-Meteo");
             assert_eq!(got[1].as_ref().unwrap().temp, 11.0);
             assert!(settled);
         }
@@ -308,12 +309,12 @@ mod tests {
         let ts = time::now() - 86400;
         let date = time::format(ts, &sao_paulo())[..10].to_string();
         let write = |fetched: i64| {
-            let text = serde_json::json!({ "obtido": fetched, "hourly": { "temperature_2m": vec![50; 24] } });
+            let text = serde_json::json!({ "fetched": fetched, "hourly": { "temperature_2m": vec![50; 24] } });
             std::fs::write(dir.path().join(format!("{date}.json")), text.to_string()).unwrap();
         };
         write((ts + 3 * 3600) * 1000);
         let (got, settled) = w.at(&[ts]);
-        assert_eq!((got[0].as_ref().unwrap().temp, got[0].as_ref().unwrap().umidade), (50.0, None));
+        assert_eq!((got[0].as_ref().unwrap().temp, got[0].as_ref().unwrap().humidity), (50.0, None));
         assert!(settled);
         assert_eq!(requests.lock().unwrap().len(), 0);
         write((ts - 3600) * 1000);
@@ -331,9 +332,9 @@ mod tests {
         w.prefetch(&[("2026-01-10".into(), ts)]);
         assert_eq!(requests.lock().unwrap().len(), 0);
         let hourly = serde_json::json!({ "temperature_2m": vec![20; 24] });
-        let text = serde_json::json!({ "obtido": 0, "fonte": "simulado", "hourly": hourly });
+        let text = serde_json::json!({ "fetched": 0, "source": "simulated", "hourly": hourly });
         std::fs::write(dir.path().join("2026-01-10.json"), text.to_string()).unwrap();
         let got = w.at(&[ts]).0[0].clone().unwrap();
-        assert_eq!((got.temp, got.fonte.as_str()), (20.0, "simulado"));
+        assert_eq!((got.temp, got.source.as_str()), (20.0, "simulated"));
     }
 }

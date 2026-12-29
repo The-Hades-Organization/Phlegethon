@@ -1,704 +1,378 @@
-'use client';
 // React Bits WarmTooltip: once one tooltip is open, the next one opens at once and the same bubble glides to it. Changed:
-// the text wraps, colours default to the panel's popover, texts of the shortcut and the countdown bar are gone and the
-// panel's motion setting is followed.
-
-import React, {
-  cloneElement,
+// always above its trigger, the text wraps, the colours are the ones of the popovers, and the shortcut, the countdown
+// bar and the settings are gone. It follows the panel's motion setting.
+import {
   createContext,
-  forwardRef,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   useContext,
   useEffect,
   useId,
-  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type ReactElement,
-  type ReactNode
-} from 'react';
-import { createPortal } from 'react-dom';
-import {
-  AnimatePresence,
-  animate,
-  motion,
-  useMotionValue,
-  useSpring,
-  useTransform,
-  type MotionStyle,
-  type Variants
-} from 'motion/react';
-import { useMovimento } from '@/painel/movimento';
+} from "react";
+import { createPortal } from "react-dom";
+import { AnimatePresence, animate, motion, useMotionValue, useSpring, useTransform } from "motion/react";
+import { useMotion } from "@/panel/motion";
 
-export type WarmTooltipSide = 'top' | 'bottom' | 'left' | 'right';
-export type WarmTooltipSize = 'sm' | 'md' | 'lg';
-
-export interface WarmTooltipGroupProps {
-  delay?: number;
-  warmWindow?: number;
-  travel?: number;
-  lean?: number;
-  onWarmChange?: (warm: boolean) => void;
-  children?: ReactNode;
-}
-
-export interface WarmTooltipGroupHandle {
-  reset: () => void;
-}
-
-export interface WarmTooltipProps {
-  content: ReactNode;
-  children: ReactElement<Record<string, unknown>>;
-  side?: WarmTooltipSide;
-  delay?: number;
-  warmWindow?: number;
-  surfaceColor?: string;
-  inkColor?: string;
-  size?: WarmTooltipSize;
-  radius?: number;
-  gap?: number;
-  arrow?: boolean;
-  popDuration?: number;
-  popScale?: number;
-  popBlur?: number;
-  longPress?: number;
-  disabled?: boolean;
-  className?: string;
-}
-
-type Phase = 'closed' | 'open' | 'closing';
-type Mode = 'cold' | 'warm' | 'instant';
+type Mode = "cold" | "warm" | "instant" | "move";
 type Timer = ReturnType<typeof setTimeout> | undefined;
-type Swap = { dir: number; across: boolean };
-
-interface Payload {
+interface Tip {
   id: string;
   trigger: HTMLElement;
   content: ReactNode;
-  side: WarmTooltipSide;
-  gap: number;
-  arrow: boolean;
-  surfaceColor: string;
-  inkColor: string;
-  radius: number;
-  font: number;
-  px: number;
-  py: number;
-  popDuration: number;
-  popScale: number;
-  popBlur: number;
-  warmWindow: number;
 }
-
-interface GroupState {
-  state: Phase;
-  current: Payload | null;
-  mode: Mode | 'move';
-  instant: boolean;
-  warmUntil: number;
-  warm: boolean;
-  swap: Swap;
-  closeTimer: Timer;
-  leaveTimer: Timer;
-  warmTimer: Timer;
-}
-
 interface GroupApi {
   id: string;
-  delay: number;
-  warmWindow: number;
   activeId: string | null;
   isWarm: () => boolean;
-  show: (payload: Payload, mode: Mode) => void;
-  hide: (tooltipId: string, instant?: boolean) => void;
-  reset: () => void;
+  show: (tip: Tip, mode: Mode) => void;
+  hide: (tipId: string, instant?: boolean) => void;
 }
-
-interface TriggerState {
-  open: Timer;
-  press: Timer;
-  press0: { x: number; y: number; id: number } | null;
-  suppressClick: boolean;
-}
-
-type TriggerProps = Required<Omit<WarmTooltipProps, 'delay' | 'warmWindow'>> &
-  Pick<WarmTooltipProps, 'delay' | 'warmWindow'>;
 
 const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
-const LEAN_SPRING = { stiffness: 320, damping: 22, mass: 0.62 };
-const SIGN: Record<WarmTooltipSide, number> = { top: 1, bottom: -1, left: -1, right: 1 };
-const ORIGIN: Record<WarmTooltipSide, string> = {
-  top: 'center bottom',
-  bottom: 'center top',
-  left: 'right center',
-  right: 'left center'
-};
-const SIZES: Record<WarmTooltipSize, { font: number; px: number; py: number }> = {
-  sm: { font: 12, px: 9, py: 6 },
-  md: { font: 13, px: 11, py: 7 },
-  lg: { font: 14, px: 13, py: 8 }
-};
+/** Milliseconds. */
+const OPEN_DELAY = 250;
+const LONG_PRESS = 250;
+const WARM_WINDOW = 300;
+const POP = 160;
+const GRACE = 80;
+/** Pixels. */
+const PAD_X = 11;
+const PAD_Y = 7;
+const GAP = 8;
 const MARGIN = 8;
 const HOLD_SLOP = 10;
-const SWAP = 0.14;
-const SWAP_SHIFT = 10;
-const RISE = 4;
-const GRACE = 80;
+const LEAN = 8;
+const GLIDE = { type: "spring" as const, stiffness: 18.75 ** 2, damping: 1.76 * 18.75 };
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
-const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
-const horizontal = (side: WarmTooltipSide) => side === 'top' || side === 'bottom';
-
-const anchorOf = (rect: DOMRect, side: WarmTooltipSide, gap: number): [number, number] => {
-  if (side === 'top') return [rect.left + rect.width / 2, rect.top - gap];
-  if (side === 'bottom') return [rect.left + rect.width / 2, rect.bottom + gap];
-  if (side === 'left') return [rect.left - gap, rect.top + rect.height / 2];
-  return [rect.right + gap, rect.top + rect.height / 2];
+const anchorOf = (trigger: HTMLElement): [number, number] => {
+  const rect = trigger.getBoundingClientRect();
+  return [rect.left + rect.width / 2, rect.top - GAP];
 };
+const leftOf = (x: number, width: number) =>
+  clamp(x - width / 2, MARGIN, Math.max(MARGIN, innerWidth - MARGIN - width));
 
-const layoutOf = (x: number, y: number, width: number, height: number, side: WarmTooltipSide) => {
-  if (horizontal(side)) {
-    const X = clamp(x - width / 2, MARGIN, Math.max(MARGIN, window.innerWidth - MARGIN - width));
-    return { X, Y: side === 'top' ? y - height : y };
-  }
-  const Y = clamp(y - height / 2, MARGIN, Math.max(MARGIN, window.innerHeight - MARGIN - height));
-  return { X: side === 'left' ? x - width : x, Y };
-};
-
-const LAYER: Variants = {
-  enter: ({ dir, across }: Swap) => ({
-    opacity: dir === 0 ? 1 : 0,
-    x: across ? 0 : SWAP_SHIFT * dir,
-    y: across ? SWAP_SHIFT * dir : 0,
-    filter: dir === 0 ? 'blur(0px)' : 'blur(3px)'
+/** The text that leaves goes against the glide; `direction` 0 = nothing to swap. */
+const LAYER = {
+  enter: (direction: number) => ({
+    opacity: direction ? 0 : 1,
+    x: 10 * direction,
+    filter: direction ? "blur(3px)" : "blur(0px)",
   }),
-  show: { opacity: 1, x: 0, y: 0, filter: 'blur(0px)' },
-  exit: ({ dir, across }: Swap) => ({
-    opacity: 0,
-    x: across ? 0 : -SWAP_SHIFT * dir,
-    y: across ? -SWAP_SHIFT * dir : 0,
-    filter: 'blur(3px)'
-  })
+  show: { opacity: 1, x: 0, filter: "blur(0px)" },
+  exit: (direction: number) => ({ opacity: 0, x: -10 * direction, filter: "blur(3px)" }),
 };
 
-const GroupContext = createContext<GroupApi | null>(null);
+const GroupContext = createContext<GroupApi>(null!);
 
-export const WarmTooltipGroup = forwardRef<WarmTooltipGroupHandle, WarmTooltipGroupProps>(function WarmTooltipGroup(
-  { delay = 400, warmWindow = 300, travel = 320, lean = 8, onWarmChange, children },
-  ref
-) {
-  const reduce = !useMovimento().ativo;
+export function WarmTooltipGroup({ children }: { children: ReactNode }) {
+  const reduce = !useMotion().active;
   const id = useId();
-  const [current, setCurrent] = useState<Payload | null>(null);
-  const [state, setState] = useState<Phase>('closed');
-  const st = useRef<GroupState>({
-    state: 'closed',
-    current: null,
-    mode: 'cold',
-    instant: false,
+  const [current, setCurrent] = useState<Tip | null>(null);
+  const live = useRef({
+    tip: null as Tip | null,
+    closing: false,
+    mode: "cold" as Mode,
     warmUntil: -Infinity,
-    warm: false,
-    swap: { dir: 0, across: false },
-    closeTimer: undefined,
-    leaveTimer: undefined,
-    warmTimer: undefined
-  });
+    direction: 0,
+    closeTimer: undefined as Timer,
+    leaveTimer: undefined as Timer,
+  }).current;
   const textRef = useRef<HTMLSpanElement | null>(null);
-  const api = useRef<{
-    show: (payload: Payload, mode: Mode) => void;
-    hide: (tooltipId: string, instant?: boolean) => void;
-  }>({
-    show: () => {},
-    hide: () => {}
-  });
 
-  const ax = useMotionValue(0);
-  const ay = useMotionValue(0);
-  const w = useMotionValue(0);
-  const h = useMotionValue(0);
+  const x = useMotionValue(0);
+  const y = useMotionValue(0);
+  const width = useMotionValue(0);
+  const height = useMotionValue(0);
   const presence = useMotionValue(0);
   const destination = useMotionValue(0);
-  const tilt = useTransform([ax, ay, destination], ([x, y, target]: number[]) => {
-    const c = st.current.current;
-    if (!c || !lean || reduce) return 0;
-    const position = horizontal(c.side) ? x : y;
-    return Math.tanh((position - target) / 46);
+  const tilt = useTransform(() => (reduce ? 0 : Math.tanh((x.get() - destination.get()) / 46)));
+  const lean = useSpring(tilt, { stiffness: 320, damping: 22, mass: 0.62 });
+  const place = useTransform(
+    () => `translate(${leftOf(x.get(), width.get())}px, ${y.get() - height.get()}px)`,
+  );
+  const arrowAt = useTransform(() => clamp(x.get() - leftOf(x.get(), width.get()), 10, width.get() - 10));
+  const pop = useTransform(() => {
+    const p = presence.get();
+    return reduce
+      ? "none"
+      : `translate(0px, ${(1 - p) * 4}px) scale(${0.94 + 0.06 * p}) rotate(${lean.get() * LEAN}deg)`;
   });
-  const leanUnit = useSpring(tilt, LEAN_SPRING);
-  const leanDeg = reduce ? 0 : lean;
-
-  const place = useTransform([ax, ay, w, h], ([x, y, width, height]: number[]) => {
-    const side = st.current.current ? st.current.current.side : 'top';
-    const { X, Y } = layoutOf(x, y, width, height, side);
-    return `translate(${X}px, ${Y}px)`;
-  });
-  const arrowAt = useTransform([ax, ay, w, h], ([x, y, width, height]: number[]) => {
-    const side = st.current.current ? st.current.current.side : 'top';
-    const { X, Y } = layoutOf(x, y, width, height, side);
-    return horizontal(side) ? clamp(x - X, 10, width - 10) : clamp(y - Y, 10, height - 10);
-  });
-  const pop = useTransform([presence, leanUnit], ([p, l]: number[]) => {
-    const c = st.current.current;
-    const side = c ? c.side : 'top';
-    if (reduce || !c) return 'none';
-    const scale = c.popScale + (1 - c.popScale) * p;
-    const rise = (1 - p) * RISE * SIGN[side] * (side === 'left' ? -1 : 1);
-    const rotate = l * leanDeg * SIGN[side];
-    const tx = horizontal(side) ? 0 : rise;
-    const ty = horizontal(side) ? rise : 0;
-    return `translate(${tx}px, ${ty}px) scale(${scale}) rotate(${rotate}deg)`;
-  });
-  const blur = useTransform(presence, p => {
-    const c = st.current.current;
-    return reduce || !c ? 'none' : `blur(${c.popBlur * (1 - p)}px)`;
-  });
-
-  const isWarm = () => st.current.state !== 'closed' || now() < st.current.warmUntil;
-  const notify = () => {
-    const next = isWarm();
-    if (next === st.current.warm) return;
-    st.current.warm = next;
-    onWarmChange?.(next);
-  };
+  const blur = useTransform(presence, p => (reduce ? "none" : `blur(${4 * (1 - p)}px)`));
 
   const finishClose = () => {
-    st.current.state = 'closed';
-    st.current.current = null;
-    setState('closed');
+    live.tip = null;
+    live.closing = false;
     setCurrent(null);
-    notify();
   };
-
-  api.current.show = (payload: Payload, mode: Mode) => {
-    clearTimeout(st.current.closeTimer);
-    clearTimeout(st.current.leaveTimer);
-    const prev = st.current.current;
-    const fresh = st.current.state === 'closed';
-    if (prev && prev.id !== payload.id && mode !== 'instant' && !reduce && travel > 0) {
-      const [px, py] = anchorOf(prev.trigger.getBoundingClientRect(), prev.side, prev.gap);
-      const [nx, ny] = anchorOf(payload.trigger.getBoundingClientRect(), payload.side, payload.gap);
-      const across = !horizontal(payload.side);
-      st.current.swap = { dir: Math.sign(across ? ny - py : nx - px) || 1, across };
-    } else {
-      st.current.swap = { dir: 0, across: !horizontal(payload.side) };
-    }
-    st.current.mode = fresh ? mode : mode === 'instant' ? 'instant' : 'move';
-    st.current.instant = mode === 'instant';
-    st.current.current = payload;
-    st.current.state = 'open';
-    setCurrent(payload);
-    setState('open');
-    notify();
-  };
-
-  const beginClose = (instant: boolean) => {
-    const c = st.current.current;
-    if (!c || st.current.state !== 'open') return;
-    st.current.state = 'closing';
-    setState('closing');
-    st.current.warmUntil = now() + c.warmWindow;
-    clearTimeout(st.current.warmTimer);
-    st.current.warmTimer = setTimeout(notify, c.warmWindow + 1);
+  const close = (instant: boolean) => {
+    if (!live.tip || live.closing) return;
+    live.closing = true;
+    live.warmUntil = performance.now() + WARM_WINDOW;
     if (instant) {
       presence.jump(0);
       finishClose();
       return;
     }
-    const closeMs = Math.round(c.popDuration * 0.8);
-    animate(presence, 0, { duration: closeMs / 1000, ease: EASE_OUT });
-    st.current.closeTimer = setTimeout(finishClose, closeMs);
+    animate(presence, 0, { duration: (POP * 0.8) / 1000, ease: EASE_OUT });
+    live.closeTimer = setTimeout(finishClose, POP * 0.8);
   };
-
-  api.current.hide = (tooltipId: string, instant?: boolean) => {
-    const c = st.current.current;
-    if (!c || c.id !== tooltipId || st.current.state !== 'open') return;
-    clearTimeout(st.current.leaveTimer);
-    if (instant || reduce || st.current.instant) {
-      beginClose(true);
-      return;
-    }
-    st.current.leaveTimer = setTimeout(() => beginClose(false), GRACE);
+  const show = (tip: Tip, mode: Mode) => {
+    clearTimeout(live.closeTimer);
+    clearTimeout(live.leaveTimer);
+    const before = live.tip;
+    live.direction =
+      before && before.id !== tip.id && mode !== "instant" && !reduce
+        ? Math.sign(anchorOf(tip.trigger)[0] - anchorOf(before.trigger)[0]) || 1
+        : 0;
+    live.mode = before && mode !== "instant" ? "move" : mode;
+    live.closing = false;
+    live.tip = tip;
+    setCurrent(tip);
   };
-
-  const group = useMemo(
+  const hide = (tipId: string, instant = false) => {
+    if (live.tip?.id !== tipId || live.closing) return;
+    clearTimeout(live.leaveTimer);
+    if (instant || reduce || live.mode === "instant") close(true);
+    else live.leaveTimer = setTimeout(close, GRACE, false);
+  };
+  const api = useRef({ show, hide });
+  api.current = { show, hide };
+  const group = useMemo<GroupApi>(
     () => ({
       id,
-      delay,
-      warmWindow,
-      activeId: current ? current.id : null,
-      isWarm,
-      show: (payload: Payload, mode: Mode) => api.current.show(payload, mode),
-      hide: (tooltipId: string, instant?: boolean) => api.current.hide(tooltipId, instant),
-      reset: () => {
-        if (st.current.current) api.current.hide(st.current.current.id, true);
-        st.current.warmUntil = -Infinity;
-        clearTimeout(st.current.warmTimer);
-        notify();
-      }
+      activeId: current && current.id,
+      isWarm: () => !!live.tip || performance.now() < live.warmUntil,
+      show: (tip, mode) => api.current.show(tip, mode),
+      hide: (tipId, instant) => api.current.hide(tipId, instant),
     }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [id, delay, warmWindow, current]
+    [id, current],
   );
-  useImperativeHandle(ref, () => ({ reset: group.reset }), [group]);
 
   useLayoutEffect(() => {
-    const c = st.current.current;
-    const text = textRef.current;
-    if (!c || !text || state !== 'open') return;
-    const [tx, ty] = anchorOf(c.trigger.getBoundingClientRect(), c.side, c.gap);
-    const tw = text.offsetWidth + c.px * 2;
-    const th = text.offsetHeight + c.py * 2;
-    const mode = st.current.mode;
-    destination.set(horizontal(c.side) ? tx : ty);
-    if (mode === 'move' && !reduce && travel > 0) {
-      const frequency = 6000 / travel;
-      const spring = { type: 'spring' as const, stiffness: frequency ** 2, damping: 1.76 * frequency };
-      animate(ax, tx, spring);
-      animate(ay, ty, spring);
-      animate(w, tw, spring);
-      animate(h, th, spring);
+    if (!current) return;
+    const [toX, toY] = anchorOf(current.trigger);
+    const toWidth = textRef.current!.offsetWidth + PAD_X * 2;
+    const toHeight = textRef.current!.offsetHeight + PAD_Y * 2;
+    destination.set(toX);
+    if (live.mode === "move" && !reduce) {
+      animate(x, toX, GLIDE);
+      animate(y, toY, GLIDE);
+      animate(width, toWidth, GLIDE);
+      animate(height, toHeight, GLIDE);
       animate(presence, 1, { duration: 0.12, ease: EASE_OUT });
       return;
     }
-    leanUnit.jump(0);
-    ax.jump(tx);
-    ay.jump(ty);
-    w.jump(tw);
-    h.jump(th);
-    if (mode === 'cold' && !reduce) {
+    lean.jump(0);
+    x.jump(toX);
+    y.jump(toY);
+    width.jump(toWidth);
+    height.jump(toHeight);
+    if (live.mode === "cold" && !reduce) {
       presence.jump(0);
-      animate(presence, 1, { duration: c.popDuration / 1000, ease: EASE_OUT });
+      animate(presence, 1, { duration: POP / 1000, ease: EASE_OUT });
     } else {
       presence.jump(1);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, state]);
+  }, [current]);
 
+  const open = current != null;
   useEffect(() => {
-    if (state === 'closed') return undefined;
-    let raf = 0;
+    if (!open) return;
+    let frame = 0;
     const follow = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const c = st.current.current;
-        if (!c) return;
-        const [tx, ty] = anchorOf(c.trigger.getBoundingClientRect(), c.side, c.gap);
-        destination.jump(horizontal(c.side) ? tx : ty);
-        leanUnit.jump(0);
-        ax.jump(tx);
-        ay.jump(ty);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!live.tip) return;
+        const [toX, toY] = anchorOf(live.tip.trigger);
+        destination.jump(toX);
+        lean.jump(0);
+        x.jump(toX);
+        y.jump(toY);
       });
     };
     const onHidden = () => {
-      if (document.visibilityState === 'hidden' && st.current.current) api.current.hide(st.current.current.id, true);
+      if (document.hidden && live.tip) api.current.hide(live.tip.id, true);
     };
-    window.addEventListener('scroll', follow, { capture: true, passive: true });
-    window.addEventListener('resize', follow);
-    document.addEventListener('visibilitychange', onHidden);
+    addEventListener("scroll", follow, { capture: true, passive: true });
+    addEventListener("resize", follow);
+    document.addEventListener("visibilitychange", onHidden);
     return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener('scroll', follow, { capture: true });
-      window.removeEventListener('resize', follow);
-      document.removeEventListener('visibilitychange', onHidden);
+      cancelAnimationFrame(frame);
+      removeEventListener("scroll", follow, { capture: true });
+      removeEventListener("resize", follow);
+      document.removeEventListener("visibilitychange", onHidden);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state]);
+  }, [open]);
 
   useEffect(
     () => () => {
-      clearTimeout(st.current.closeTimer);
-      clearTimeout(st.current.leaveTimer);
-      clearTimeout(st.current.warmTimer);
+      clearTimeout(live.closeTimer);
+      clearTimeout(live.leaveTimer);
     },
-    []
+    [],
   );
-
-  const canPortal = typeof document !== 'undefined';
-  const side = current ? current.side : 'top';
-  const arrowStyle = horizontal(side) ? { left: arrowAt } : { top: arrowAt };
 
   return (
     <GroupContext.Provider value={group}>
       {children}
-      {state !== 'closed' && current && canPortal
-        ? createPortal(
-            <motion.span
-              id={id}
-              role="tooltip"
-              className="pn wt-root pointer-events-none fixed top-0 left-0 z-[60] block [font-family:inherit]"
-              data-side={side}
-              style={
-                {
-                  transform: place,
-                  width: w,
-                  height: h,
-                  '--wt-surface': current.surfaceColor,
-                  '--wt-ink': current.inkColor,
-                  '--wt-radius': `${current.radius}px`,
-                  '--wt-font': `${current.font}px`,
-                  '--wt-origin': ORIGIN[side]
-                } as MotionStyle
-              }
-            >
-              <motion.span
-                className="absolute inset-0 rounded-[var(--wt-radius)] [background:var(--wt-surface)] [color:var(--wt-ink)] [box-shadow:0_0_0_1px_var(--input),0_6px_16px_-4px_#00000050] [transform-origin:var(--wt-origin)] contrast-more:[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--wt-ink)_40%,transparent)]"
-                style={{ transform: pop, opacity: presence, filter: blur }}
-              >
-                <AnimatePresence initial={false} custom={st.current.swap}>
-                  <motion.span
-                    key={current.id}
-                    className="absolute inset-0 flex items-center justify-center"
-                    custom={st.current.swap}
-                    variants={LAYER}
-                    initial="enter"
-                    animate="show"
-                    exit="exit"
-                    transition={{ duration: reduce || st.current.instant || !travel ? 0 : SWAP, ease: EASE_OUT }}
+      {current &&
+        createPortal(
+          <motion.span
+            id={id}
+            role="tooltip"
+            className="pn wt-root"
+            style={{ transform: place, width, height }}
+          >
+            <motion.span className="wt-bubble" style={{ transform: pop, opacity: presence, filter: blur }}>
+              <AnimatePresence initial={false} custom={live.direction}>
+                <motion.span
+                  key={current.id}
+                  className="wt-layer"
+                  custom={live.direction}
+                  variants={LAYER}
+                  initial="enter"
+                  animate="show"
+                  exit="exit"
+                  transition={{ duration: reduce || live.mode === "instant" ? 0 : 0.14, ease: EASE_OUT }}
+                >
+                  <span
+                    ref={el => {
+                      if (el) textRef.current = el;
+                    }}
+                    className="wt-text"
                   >
-                    <span
-                      ref={el => {
-                        if (el) textRef.current = el;
-                      }}
-                      className="inline-flex items-center gap-[7px] w-max max-w-[min(18rem,calc(100vw-3rem))] shrink-0 text-pretty font-normal leading-[1.4] tracking-[-0.01em] [font-size:var(--wt-font)]"
-                    >
-                      {current.content}
-                    </span>
-                  </motion.span>
-                </AnimatePresence>
-                {current.arrow ? (
-                  <motion.span
-                    className="absolute -m-1 h-2 w-2 rounded-[2px] [background:var(--wt-surface)] [transform:rotate(45deg)] data-[side=top]:bottom-[1px] data-[side=bottom]:top-[1px] data-[side=left]:right-[1px] data-[side=right]:left-[1px]"
-                    data-side={side}
-                    style={arrowStyle}
-                    aria-hidden="true"
-                  />
-                ) : null}
-              </motion.span>
-            </motion.span>,
-            document.body
-          )
-        : null}
+                    {current.content}
+                  </span>
+                </motion.span>
+              </AnimatePresence>
+              <motion.span className="wt-arrow" style={{ left: arrowAt }} aria-hidden />
+            </motion.span>
+          </motion.span>,
+          document.body,
+        )}
     </GroupContext.Provider>
   );
-});
+}
 
-const Trigger: React.FC<TriggerProps> = ({
+export default function WarmTooltip({
   content,
+  className,
   children,
-  side,
-  delay,
-  warmWindow,
-  surfaceColor,
-  inkColor,
-  size,
-  radius,
-  gap,
-  arrow,
-  popDuration,
-  popScale,
-  popBlur,
-  longPress,
-  disabled,
-  className
-}) => {
-  const group = useContext(GroupContext) as GroupApi;
+}: {
+  content: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  const group = useContext(GroupContext);
   const id = useId();
-  const triggerRef = useRef<HTMLSpanElement>(null);
+  const ref = useRef<HTMLSpanElement>(null);
   const [pressing, setPressing] = useState(false);
-  const t = useRef<TriggerState>({ open: undefined, press: undefined, press0: null, suppressClick: false });
-  const preset = SIZES[size] || SIZES.md;
-  const coldDelay = delay ?? group.delay;
+  const touch = useRef({
+    open: undefined as Timer,
+    press: undefined as Timer,
+    start: null as { x: number; y: number; id: number } | null,
+    suppressClick: false,
+  }).current;
   const active = group.activeId === id;
 
-  const payload = (): Payload => ({
-    id,
-    trigger: triggerRef.current as HTMLSpanElement,
-    content,
-      side,
-    gap,
-    arrow,
-    surfaceColor,
-    inkColor,
-    radius,
-    font: preset.font,
-    px: preset.px,
-    py: preset.py,
-    popDuration,
-    popScale,
-    popBlur,
-    warmWindow: warmWindow ?? group.warmWindow
-  });
-
+  const show = (mode: Mode) => group.show({ id, trigger: ref.current!, content }, mode);
   const hide = (instant?: boolean) => {
-    clearTimeout(t.current.open);
+    clearTimeout(touch.open);
     group.hide(id, instant);
   };
-
-  const arm = () => {
-    if (group.isWarm()) {
-      group.show(payload(), 'warm');
-      return;
-    }
-    t.current.open = setTimeout(() => {
-      group.show(payload(), 'cold');
-    }, coldDelay);
-  };
-
   const cancelPress = () => {
-    clearTimeout(t.current.press);
-    if (!t.current.press0) return;
-    t.current.press0 = null;
+    clearTimeout(touch.press);
+    if (!touch.start) return;
+    touch.start = null;
     setPressing(false);
   };
 
   useEffect(() => {
-    if (disabled) {
-      cancelPress();
-      hide(true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disabled]);
-
-  useEffect(() => {
-    if (!active) return undefined;
+    if (!active) return;
     const onOutside = (e: PointerEvent) => {
-      if (triggerRef.current && !triggerRef.current.contains(e.target as Node)) hide(false);
+      if (!ref.current?.contains(e.target as Node)) hide();
     };
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') hide(true);
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") hide(true);
     };
-    document.addEventListener('keydown', onEscape);
-    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener("keydown", onEscape);
+    document.addEventListener("pointerdown", onOutside, true);
     return () => {
-      document.removeEventListener('keydown', onEscape);
-      document.removeEventListener('pointerdown', onOutside, true);
+      document.removeEventListener("keydown", onEscape);
+      document.removeEventListener("pointerdown", onOutside, true);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
   useEffect(
     () => () => {
-      clearTimeout(t.current.open);
-      clearTimeout(t.current.press);
+      clearTimeout(touch.open);
+      clearTimeout(touch.press);
     },
-    []
+    [],
   );
 
-  const handlers = disabled
-    ? {}
-    : {
-        onPointerEnter: (e: React.PointerEvent<HTMLSpanElement>) => {
-          if (e.pointerType !== 'touch' && e.buttons === 0) arm();
-        },
-        onPointerLeave: (e: React.PointerEvent<HTMLSpanElement>) => {
-          if (e.pointerType !== 'touch') hide(false);
-        },
-        onPointerDown: (e: React.PointerEvent<HTMLSpanElement>) => {
-          if (e.pointerType === 'mouse') {
-            hide(false);
-            return;
-          }
-          try {
-            e.currentTarget.setPointerCapture(e.pointerId);
-          } catch {}
-          t.current.press0 = { x: e.clientX, y: e.clientY, id: e.pointerId };
-          setPressing(true);
-          t.current.press = setTimeout(() => {
-            t.current.suppressClick = true;
-            t.current.press0 = null;
-            setPressing(false);
-            group.show(payload(), 'cold');
-          }, longPress);
-        },
-        onPointerMove: (e: React.PointerEvent<HTMLSpanElement>) => {
-          const p = t.current.press0;
-          if (p && p.id === e.pointerId && Math.hypot(e.clientX - p.x, e.clientY - p.y) > HOLD_SLOP) cancelPress();
-        },
-        onPointerUp: cancelPress,
-        onPointerCancel: cancelPress,
-        onContextMenu: (e: React.MouseEvent<HTMLSpanElement>) => {
-          if (t.current.press0) e.preventDefault();
-        },
-        onClickCapture: (e: React.MouseEvent<HTMLSpanElement>) => {
-          if (!t.current.suppressClick) return;
-          t.current.suppressClick = false;
-          e.preventDefault();
-          e.stopPropagation();
-        },
-        onFocus: (e: React.FocusEvent<HTMLSpanElement>) => {
-          if ((e.target as HTMLElement).matches?.(':focus-visible')) {
-            clearTimeout(t.current.open);
-            group.show(payload(), 'instant');
-          }
-        },
-        onBlur: () => hide(true),
-        onKeyDown: (e: React.KeyboardEvent<HTMLSpanElement>) => {
-          if (e.key === 'Escape') hide(true);
-        }
-      };
-
-  const described = children.props['aria-describedby'] as string | undefined;
+  const onPointerDown = (e: ReactPointerEvent<HTMLSpanElement>) => {
+    if (e.pointerType === "mouse") return hide();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // the pointer is already gone
+    }
+    touch.start = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    setPressing(true);
+    touch.press = setTimeout(() => {
+      touch.suppressClick = true;
+      touch.start = null;
+      setPressing(false);
+      show("cold");
+    }, LONG_PRESS);
+  };
 
   return (
     <span
-      ref={triggerRef}
-      className={`relative inline-flex align-middle touch-manipulation [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] data-[pressing]:select-none ${className}`}
-      data-pressing={pressing ? '' : undefined}
-      {...handlers}
+      ref={ref}
+      className="wt-trigger"
+      data-pressing={pressing || undefined}
+      onPointerEnter={e => {
+        if (e.pointerType === "touch" || e.buttons) return;
+        if (group.isWarm()) show("warm");
+        else touch.open = setTimeout(show, OPEN_DELAY, "cold");
+      }}
+      onPointerLeave={e => {
+        if (e.pointerType !== "touch") hide();
+      }}
+      onPointerDown={onPointerDown}
+      onPointerMove={e => {
+        const { start } = touch;
+        if (start?.id === e.pointerId && Math.hypot(e.clientX - start.x, e.clientY - start.y) > HOLD_SLOP)
+          cancelPress();
+      }}
+      onPointerUp={cancelPress}
+      onPointerCancel={cancelPress}
+      onContextMenu={e => {
+        if (touch.start) e.preventDefault();
+      }}
+      onClickCapture={e => {
+        if (!touch.suppressClick) return;
+        touch.suppressClick = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onFocus={e => {
+        if (!e.target.matches(":focus-visible")) return;
+        clearTimeout(touch.open);
+        show("instant");
+      }}
+      onBlur={() => hide(true)}
     >
-      {cloneElement(children, {
-        'aria-describedby': active ? [described, group.id].filter(Boolean).join(' ') : described
-      })}
+      <span className={className} tabIndex={0} aria-describedby={active ? group.id : undefined}>
+        {children}
+      </span>
     </span>
   );
-};
-
-const WarmTooltip: React.FC<WarmTooltipProps> = ({
-  content,
-  children,
-  side = 'top',
-  delay,
-  warmWindow,
-  surfaceColor = 'var(--popover)',
-  inkColor = 'var(--popover-foreground)',
-  size = 'md',
-  radius = 10,
-  gap = 8,
-  arrow = true,
-  popDuration = 160,
-  popScale = 0.94,
-  popBlur = 4,
-  longPress = 250,
-  disabled = false,
-  className = ''
-}) => {
-  const context = useContext(GroupContext);
-  const props = {
-    content,
-      children,
-    side,
-    delay,
-    warmWindow,
-    surfaceColor,
-    inkColor,
-    size,
-    radius,
-    gap,
-    arrow,
-    popDuration,
-    popScale,
-    popBlur,
-    longPress,
-    disabled,
-    className
-  };
-  if (context) return <Trigger {...props} />;
-  return (
-    <WarmTooltipGroup delay={delay} warmWindow={warmWindow}>
-      <Trigger {...props} />
-    </WarmTooltipGroup>
-  );
-};
-
-export default WarmTooltip;
+}

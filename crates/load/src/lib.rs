@@ -13,7 +13,6 @@ mod children;
 mod clock;
 mod disk;
 mod gpu;
-mod lock;
 mod log;
 mod memory;
 mod room;
@@ -26,7 +25,6 @@ mod watchdog;
 pub use burn::burn_cpu;
 pub use disk::burn_ssd;
 pub use gpu::burn_gpu;
-pub use lock::is_running;
 pub use memory::burn_ram;
 
 use phlegethon_core::{config::Config, paths::DataDir};

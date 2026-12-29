@@ -11,16 +11,16 @@ About 24 minutes in all:
 
 | Phase | Time | Load |
 |---|---|---|
-| `repouso` (idle) | 30 s | None: the starting point |
+| `idle` | 30 s | None: the starting point |
 | `cpu` | 2 min | Every CPU thread |
-| `pausa` (pause) | 20 s | None |
+| `pause` | 20 s | None |
 | `gpu-50%` | 1 min | GPU half of the time |
 | `gpu-100%` | 3 min | GPU all the time |
 | `cpu+gpu` | 10 min | Both |
-| `picos` (peaks) | 2 min | Both, on and off every 5 s |
+| `bursts` | 2 min | Both, on and off every 5 s |
 | `ram` | 2 min | Part of the free RAM, filled and read back |
 | `ssd` | 2 min | A temporary file, written and read back |
-| `resfriamento` (cool-down) | 1 min | None |
+| `cooldown` | 1 min | None |
 
 The CPU load is a floating-point loop on each thread. The GPU load is an OpenCL kernel that mixes arithmetic and memory reads over 256 MiB, in blocks of about 25 ms so that the screen keeps answering. Both are moderate on purpose: a dedicated stress tool can heat a machine more than this. What matters is that the load is the same every time.
 

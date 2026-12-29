@@ -11,6 +11,7 @@ use jiff::{civil::date, tz::TimeZone};
 use load_test::LoadTest;
 use phlegethon_core::{
     db::{self, COLUMNS, PEAKS, TENTHS},
+    legacy,
     paths::DataDir,
 };
 use random::Random;
@@ -36,10 +37,11 @@ pub fn generate(data: &DataDir) -> anyhow::Result<()> {
 fn generate_in(demo: &DataDir, tz: &TimeZone) -> anyhow::Result<()> {
     fs::create_dir_all(demo.logs())?;
     fs::create_dir_all(demo.weather())?;
-    clear(demo.root(), |f| f.starts_with("historico.db"))?;
+    clear(demo.root(), |f| f.starts_with("history.db"))?;
     clear(&demo.logs(), |f| f.starts_with("log-") && f.ends_with(".csv"))?;
     clear(&demo.weather(), |f| f.ends_with(".json"))?;
-    fs::write(demo.root().join("LEIA-ME.txt"), README)?;
+    legacy::remove_demo(demo)?;
+    fs::write(demo.root().join("README.txt"), README)?;
 
     weather::write(&demo.weather(), tz)?;
     let mut random = Random::new(SEED);
@@ -51,7 +53,7 @@ fn generate_in(demo: &DataDir, tz: &TimeZone) -> anyhow::Result<()> {
         test.write(&mut week, &demo.logs())?;
     }
     week.recent_samples()?;
-    tx.execute("insert into limite_gpu select n, 170 from boot", [])?;
+    tx.execute("insert into gpu_limit select n, 170 from boot", [])?;
     tx.commit()?;
     Ok(())
 }
@@ -80,10 +82,10 @@ struct Week<'a> {
 impl Week<'_> {
     fn boot(&mut self, start: i64, last: i64, crashed: bool) -> rusqlite::Result<()> {
         self.boots += 1;
-        let end = if crashed { "abrupto" } else { "limpo" };
+        let end = if crashed { "abrupt" } else { "clean" };
         self.db
             .prepare_cached("insert into boot values(?,?,?,?,?)")?
-            .execute((self.boots, format!("simulado-{}", self.boots), start, last, end))
+            .execute((self.boots, format!("simulated-{}", self.boots), start, last, end))
             .map(|_| ())
     }
 
@@ -93,7 +95,7 @@ impl Week<'_> {
         let values = COLUMNS.iter().zip(averages).chain(PEAKS.iter().zip(peaks)).map(stored);
         let marks = ",?".repeat(COLUMNS.len() + PEAKS.len());
         self.db
-            .prepare_cached(&format!("insert or replace into minuto values(?,?,?{marks})"))?
+            .prepare_cached(&format!("insert or replace into minute values(?,?,?{marks})"))?
             .execute(params_from_iter([ts, self.boots, n].into_iter().chain(values)))?;
         Ok(())
     }
@@ -104,8 +106,8 @@ impl Week<'_> {
         self.db.execute(
             &format!(
                 "with recursive k(s) as (select 0 union all select s+5 from k where s<55)
-                 insert into amostra select ts+s, boot, {columns}
-                 from (select * from minuto order by ts desc limit 10), k"
+                 insert into sample select ts+s, boot, {columns}
+                 from (select * from minute order by ts desc limit 10), k"
             ),
             [],
         )?;

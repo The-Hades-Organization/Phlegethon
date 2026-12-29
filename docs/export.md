@@ -8,7 +8,7 @@ Every tab has an **Exportar** button. It saves what is on screen: same tab, same
 | CSV | Spreadsheets | The main table of the view, every row |
 | JSON | Programs | The whole report: every table, raw values, verdicts |
 
-Files are named `phlegethon-<view>-<period or id>[-simulado].<ext>`. Simulated data is marked in the name, on every PDF page, in every CSV row and in the `origem` field of the JSON. The contents are in Brazilian Portuguese, like the panel.
+Files are named `phlegethon-<view>-<period or id>[-simulated].<ext>`, where the view is `days`, `day`, `compare-days`, `compare-usages`, `compare-runs`, `tests`, `test` or `now`. Simulated data is marked in the name, on every PDF page, in every CSV row and in the `origin` field of the JSON (`simulated` or `measured`). The text and the column headers are in Brazilian Portuguese, like the panel; the keys and codes of the JSON are in English.
 
 A report shows which programs you use and when. Read it before you send it to someone.
 
@@ -24,15 +24,15 @@ pandas.read_csv(path, sep=";", decimal=",", encoding="utf-8-sig")
 |---|---|
 | Dias | day |
 | One day | minute |
-| Comparar | use, or test phase, and sensor |
+| Comparar | usage, or test phase, and sensor |
 | Testes | test |
 | One test, Agora | reading |
 
 ## JSON
 
-`esquema` is `phlegethon.relatorio` and `versao` is 1. Rows are in `secoes[].tabela.linhas`, keyed by `colunas[].chave`, with units in `colunas[].unidade`. A missing reading is `null`.
+`schema` is `phlegethon.report` and `version` is 1. Rows are in `sections[].table.rows`, keyed by `columns[].key`, with units in `columns[].unit`; `main_table` is the id of the table that the CSV carries. A missing reading is `null`.
 
-`medido` is the raw difference, and `descontado` is the difference minus the change in outdoor air. `veredito` is one of `melhora`, `melhora-provavel`, `estavel`, `piora-provavel` and `piora`.
+`raw` is the measured difference, and `adjusted` is the difference minus the change in outdoor air. `verdict` is one of `better`, `probably-better`, `same`, `probably-worse` and `worse`.
 
 ## Limits
 

@@ -76,7 +76,7 @@ mod tests {
     fn long_cache_only_with_a_hash_and_fallback_to_the_app() {
         for (path, kind, cache) in [
             ("/", "text/html; charset=utf-8", "no-cache"),
-            ("/dias/2026-12-28", "text/html; charset=utf-8", "no-cache"),
+            ("/days/2026-12-28", "text/html; charset=utf-8", "no-cache"),
             ("/assets/gone-123.js", "text/html; charset=utf-8", "no-cache"),
             ("/../../etc/passwd", "text/html; charset=utf-8", "no-cache"),
             ("/favicon.svg", "image/svg+xml", "no-cache"),

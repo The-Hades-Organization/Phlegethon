@@ -1,0 +1,129 @@
+.ex {
+  position: relative;
+  display: inline-flex;
+}
+.ex-button[data-off] {
+  color: var(--muted-foreground);
+  border-style: dashed;
+}
+.ex-anchor {
+  z-index: 50;
+}
+.ex-menu {
+  min-width: 16rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.25rem;
+}
+.ex-title {
+  position: relative;
+  z-index: 1;
+  padding: 0.5rem 0.625rem 0.375rem;
+  max-width: 20rem;
+  font-size: var(--t-label);
+  color: var(--muted-foreground);
+}
+.ex-item {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  padding: 0.375rem 0.625rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+}
+.ex-item[data-highlighted] {
+  color: var(--accent-foreground);
+}
+.ex-item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+.ex-item[data-disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+.ex-item svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+}
+.ex-item span {
+  display: grid;
+  line-height: 1.35;
+}
+.ex-item b {
+  font-weight: 600;
+  font-size: var(--t-data);
+}
+.ex-item small {
+  font-size: var(--t-label);
+}
+.ex-error {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  width: min(20rem, calc(100vw - 2rem));
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  background: var(--bad-strong);
+  color: var(--bad);
+  font-size: var(--t-data);
+  white-space: normal;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+}
+.ex-error > svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+}
+.ex-error > span {
+  flex: 1 1 12rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ex-spin {
+    animation: ex-spin 1s linear infinite;
+  }
+  .ex-done {
+    animation: ex-done 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  .ex-arrow {
+    transition: translate 0.2s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .ex-button:is(:hover, [data-popup-open]) > .ex-arrow {
+    translate: 0 2px;
+  }
+  .ex-item {
+    animation: ex-rise 0.24s cubic-bezier(0.23, 1, 0.32, 1) backwards;
+  }
+  .ex-item:nth-last-child(2) {
+    animation-delay: 0.04s;
+  }
+  .ex-item:last-child {
+    animation-delay: 0.08s;
+  }
+  @keyframes ex-rise {
+    from {
+      opacity: 0;
+      translate: 0 0.5rem;
+    }
+  }
+  @keyframes ex-done {
+    from {
+      opacity: 0;
+      scale: 0.4;
+    }
+  }
+  @keyframes ex-spin {
+    to {
+      rotate: 360deg;
+    }
+  }
+}

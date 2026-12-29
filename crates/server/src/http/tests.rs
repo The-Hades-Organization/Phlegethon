@@ -4,6 +4,7 @@ use axum::body::{Body, to_bytes};
 use phlegethon_core::{
     config::{Config, Limits, Location},
     db::open_writer,
+    legacy,
     paths::DataDir,
     testlog,
 };
@@ -99,16 +100,16 @@ fn write_log(data: &DataDir, id: &str, cpu: i32) {
     for i in 0..20 {
         text += &format!("2026-03-10 10:00:{i:02},cpu,{cpu},40,50,12.5,8,Not Active,30\n");
     }
-    std::fs::write(data.logs().join(testlog::file_name(id)), text + "# CONCLUIDO | picos\n").unwrap();
+    std::fs::write(data.logs().join(testlog::file_name(id)), text + "# DONE | picos\n").unwrap();
 }
 
-const PANEL: [(&str, &str); 3] = [("host", "localhost:8766"), ("x-painel", "1"), ("origin", "http://localhost:8766")];
+const PANEL: [(&str, &str); 3] = [("host", "localhost:8766"), ("x-panel", "1"), ("origin", "http://localhost:8766")];
 
 #[tokio::test]
 async fn only_local_hosts_are_answered() {
     let f = fixture(false);
     for host in ["localhost", "localhost:8766", "127.0.0.1", "127.0.0.1:1"] {
-        assert_eq!(f.send("GET", "/api/teste", &[("host", host)]).await.0, StatusCode::OK, "{host}");
+        assert_eq!(f.send("GET", "/api/test", &[("host", host)]).await.0, StatusCode::OK, "{host}");
     }
     for host in [
         "evil.example",
@@ -119,7 +120,7 @@ async fn only_local_hosts_are_answered() {
         "[::1]",
         "",
     ] {
-        for path in ["/", "/api/teste", "/api/dias"] {
+        for path in ["/", "/api/test", "/api/days"] {
             let (status, body, _) = f.send("GET", path, &[("host", host)]).await;
             assert_eq!((status, body.as_str()), (StatusCode::FORBIDDEN, "host recusado"), "{host} {path}");
         }
@@ -133,13 +134,13 @@ async fn only_local_hosts_are_answered() {
 async fn starting_and_stopping_need_every_condition() {
     let f = fixture(false);
     let [host, panel, origin] = PANEL;
-    for route in ["/api/teste/iniciar", "/api/teste/parar"] {
+    for route in ["/api/test/start", "/api/test/stop"] {
         let demo = format!("{route}?demo=1");
         for (why, method, path, headers) in [
             ("not a POST", "GET", route, vec![host, panel, origin]),
             ("not a POST", "PUT", route, vec![host, panel, origin]),
-            ("no X-Painel", "POST", route, vec![host, origin]),
-            ("wrong X-Painel", "POST", route, vec![host, ("x-painel", "0"), origin]),
+            ("no X-Panel", "POST", route, vec![host, origin]),
+            ("wrong X-Panel", "POST", route, vec![host, ("x-panel", "0"), origin]),
             ("other site", "POST", route, vec![host, panel, ("origin", "http://evil.example")]),
             ("other port", "POST", route, vec![host, panel, ("origin", "http://localhost:3000")]),
             ("other scheme", "POST", route, vec![host, panel, ("origin", "https://localhost:8766")]),
@@ -151,14 +152,14 @@ async fn starting_and_stopping_need_every_condition() {
         }
     }
     let locked = with(false, false);
-    for route in ["/api/teste/iniciar", "/api/teste/parar"] {
+    for route in ["/api/test/start", "/api/test/stop"] {
         let (status, body, _) = locked.send("POST", route, &PANEL).await;
         assert_eq!((status, body.as_str()), (StatusCode::FORBIDDEN, "Teste desativado nesta sessão do painel."));
     }
     assert!(f.calls().is_empty() && locked.calls().is_empty());
-    let state = locked.json("/api/teste").await;
-    assert_eq!(state["permitido"], false);
-    assert!(state["motivo"].is_string());
+    let state = locked.json("/api/test").await;
+    assert_eq!(state["allowed"], false);
+    assert!(state["reason"].is_string());
 }
 
 #[tokio::test]
@@ -168,36 +169,39 @@ async fn one_test_at_a_time() {
         let (status, body, _) = f.send("POST", route, &PANEL).await;
         (status.as_u16(), body)
     };
-    assert_eq!(post("/api/teste/parar").await, (409, "Nenhum teste em andamento.".into()));
-    assert_eq!(post("/api/teste/iniciar").await, (200, "{\"ok\":true}".into()));
-    assert_eq!(f.json("/api/teste").await["rodando"], true);
-    assert_eq!(post("/api/teste/iniciar").await, (409, "Já existe um teste em andamento.".into()));
-    assert_eq!(post("/api/teste/parar").await, (200, "{\"ok\":true}".into()));
+    assert_eq!(post("/api/test/stop").await, (409, "Nenhum teste em andamento.".into()));
+    assert_eq!(post("/api/test/start").await, (200, "{\"ok\":true}".into()));
+    assert_eq!(f.json("/api/test").await["running"], true);
+    assert_eq!(post("/api/test/start").await, (409, "Já existe um teste em andamento.".into()));
+    assert_eq!(post("/api/test/stop").await, (200, "{\"ok\":true}".into()));
     assert_eq!(f.calls(), ["start", "stop"]);
 
     // Started from a terminal: only the lock tells.
     let lock = File::create(f.app.real.data.test_lock()).unwrap();
     lock.lock().unwrap();
     write_log(&f.app.real.data, "20260310-100000", 70);
-    let state = f.json("/api/teste").await;
+    let state = f.json("/api/test").await;
     assert_eq!(
-        (&state["rodando"], &state["id"], &state["fase"]),
+        (&state["running"], &state["id"], &state["phase"]),
         (&true.into(), &"20260310-100000".into(), &"cpu".into())
     );
-    assert_eq!(post("/api/teste/iniciar").await.0, 409);
-    assert!(post("/api/teste/parar").await.1.contains("terminal"));
+    assert_eq!(post("/api/test/start").await.0, 409);
+    assert!(post("/api/test/stop").await.1.contains("terminal"));
     assert_eq!(f.calls(), ["start", "stop"]);
 }
 
 #[tokio::test]
 async fn an_open_game_is_reported() {
     let f = fixture(false);
-    assert_eq!(f.json("/api/teste").await["jogoAberto"], serde_json::Value::Null);
+    assert_eq!(f.json("/api/test").await["openGame"], serde_json::Value::Null);
     let db = open_writer(&f.app.real.data.database()).unwrap();
     let now = time::now();
-    db.execute("insert into aberto values(?,?,'Antigo'),(?,?,'Jogo')", [now - 900, now - 600, now - 90, now - 5])
-        .unwrap();
-    assert_eq!(f.json("/api/teste").await["jogoAberto"], "Jogo");
+    db.execute(
+        "insert into open_app values(?,?,'Old Game'),(?,?,'Some Game')",
+        [now - 900, now - 600, now - 90, now - 5],
+    )
+    .unwrap();
+    assert_eq!(f.json("/api/test").await["openGame"], "Some Game");
 }
 
 #[tokio::test]
@@ -207,37 +211,35 @@ async fn simulated_and_real_data_do_not_mix() {
     write_log(&f.app.demo.data, "20260311-100000", 60);
     std::fs::create_dir_all(f.app.demo.data.weather()).unwrap();
     let hourly = serde_json::json!({ "temperature_2m": vec![21; 24] });
-    let weather = serde_json::json!({ "obtido": 0, "fonte": "simulado", "hourly": hourly }).to_string();
+    let weather = serde_json::json!({ "fetched": 0, "source": "simulated", "hourly": hourly }).to_string();
     std::fs::write(f.app.demo.data.weather().join("2026-03-10.json"), weather).unwrap();
 
-    let (real, demo) = (f.json("/api/rodadas").await, f.json("/api/rodadas?demo=1").await);
-    assert_eq!((real["rodadas"].as_array().unwrap().len(), &real["rodadas"][0]["id"]), (1, &"20260310-100000".into()));
-    assert_eq!((demo["rodadas"].as_array().unwrap().len(), &demo["rodadas"][0]["id"]), (1, &"20260311-100000".into()));
-    assert_eq!(real["rodadas"][0]["clima"], serde_json::Value::Null);
-    assert_eq!(demo["rodadas"][0]["clima"]["fonte"], "simulado");
-    assert_eq!((&real["local"], &real["climaAgora"]), (&serde_json::Value::Null, &serde_json::Value::Null));
-    assert_eq!(f.get("/api/rodada?id=20260310-100000&demo=1").await.0, StatusCode::NOT_FOUND);
+    let (real, demo) = (f.json("/api/runs").await, f.json("/api/runs?demo=1").await);
+    assert_eq!((real["runs"].as_array().unwrap().len(), &real["runs"][0]["id"]), (1, &"20260310-100000".into()));
+    assert_eq!((demo["runs"].as_array().unwrap().len(), &demo["runs"][0]["id"]), (1, &"20260311-100000".into()));
+    assert_eq!(real["runs"][0]["weather"], serde_json::Value::Null);
+    assert_eq!(demo["runs"][0]["weather"]["source"], "simulated");
+    assert_eq!((&real["place"], &real["weatherNow"]), (&serde_json::Value::Null, &serde_json::Value::Null));
+    assert_eq!(f.get("/api/run?id=20260310-100000&demo=1").await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
 async fn the_limits_are_the_ones_of_this_machine() {
     let mut f = fixture(false);
     Arc::get_mut(&mut f.app).unwrap().limits = Limits { cpu_c: 85, gpu_c: 80, ssd_c: 70 };
-    let limits = async |path: &str| f.json(path).await["limites"].clone();
+    let limits = async |path: &str| f.json(path).await["limits"].clone();
     let own = |w: Option<f64>| serde_json::json!({ "cpu": 85, "gpu": 80, "ssd": 70, "gpuW": w });
-    assert_eq!(limits("/api/rodadas").await, own(None));
+    assert_eq!(limits("/api/runs").await, own(None));
 
     let db = open_writer(&f.app.real.data.database()).unwrap();
-    db.execute_batch("insert into boot(n,id) values(1,'a'),(2,'b'); insert into limite_gpu values(1,220)").unwrap();
+    db.execute_batch("insert into boot(n,id) values(1,'a'),(2,'b'); insert into gpu_limit values(1,220)").unwrap();
     // The card of the previous boot may be gone.
-    assert_eq!(limits("/api/rodadas").await, own(None));
-    db.execute("insert into limite_gpu values(2,142.5)", []).unwrap();
-    assert_eq!(limits("/api/rodadas").await, own(Some(142.5)));
-    db.execute("drop table limite_gpu", []).unwrap();
-    assert_eq!(limits("/api/rodadas").await, own(None));
+    assert_eq!(limits("/api/runs").await, own(None));
+    db.execute("insert into gpu_limit values(2,142.5)", []).unwrap();
+    assert_eq!(limits("/api/runs").await, own(Some(142.5)));
 
     // The simulated tests ran under the default limits.
-    let demo = limits("/api/rodadas?demo=1").await;
+    let demo = limits("/api/runs?demo=1").await;
     assert_eq!(demo, serde_json::json!({ "cpu": 90, "gpu": 90, "ssd": 80, "gpuW": null }));
 }
 
@@ -251,27 +253,27 @@ async fn ids_and_dates_cannot_reach_other_files() {
     for id in
         ["", "x", "..%2Flog-20260310-100001", "../log-20260310-100001", "20260310-100001", "%00", "20260310-100000%00"]
     {
-        assert_eq!(f.get(&format!("/api/rodada?id={id}")).await.0, StatusCode::NOT_FOUND, "{id}");
-        let pair = format!("/api/comparar?de=20260310-100000&para={id}");
+        assert_eq!(f.get(&format!("/api/run?id={id}")).await.0, StatusCode::NOT_FOUND, "{id}");
+        let pair = format!("/api/compare?from=20260310-100000&to={id}");
         assert_eq!(f.get(&pair).await.0, StatusCode::NOT_FOUND, "{id}");
-        assert_eq!(f.get(&format!("/api/dia?data={id}")).await.0, StatusCode::NOT_FOUND, "{id}");
+        assert_eq!(f.get(&format!("/api/day?date={id}")).await.0, StatusCode::NOT_FOUND, "{id}");
     }
-    assert_eq!(f.json("/api/rodada?id=20260310-100000").await["resumo"]["status"], "concluido");
+    assert_eq!(f.json("/api/run?id=20260310-100000").await["summary"]["status"], "done");
 }
 
 #[tokio::test]
 async fn empty_data_and_unknown_routes() {
     let f = fixture(true);
-    assert_eq!(f.json("/api/dias").await, serde_json::json!([]));
-    assert_eq!(f.json("/api/agora").await, serde_json::json!([]));
-    let runs = f.json("/api/rodadas").await;
-    assert_eq!((&runs["local"]["cidade"], &runs["rodadas"]), (&"Exemplo".into(), &serde_json::json!([])));
-    assert_eq!(runs["fases"][5], serde_json::json!(["cpu+gpu", 600]));
-    assert_eq!(f.get("/api/nada").await, (StatusCode::NOT_FOUND, "rota inexistente".into()));
+    assert_eq!(f.json("/api/days").await, serde_json::json!([]));
+    assert_eq!(f.json("/api/now").await, serde_json::json!([]));
+    let runs = f.json("/api/runs").await;
+    assert_eq!((&runs["place"]["city"], &runs["runs"]), (&"Exemplo".into(), &serde_json::json!([])));
+    assert_eq!(runs["phases"][5], serde_json::json!(["cpu+gpu", 600]));
+    assert_eq!(f.get("/api/nothing").await, (StatusCode::NOT_FOUND, "rota inexistente".into()));
     write_log(&f.app.real.data, "20260310-100000", 70);
     std::fs::write(f.app.real.data.logs().join("log-20260310-110000.csv"), testlog::HEADER).unwrap();
-    assert_eq!(f.json("/api/rodada?id=20260310-110000").await["resumo"], serde_json::Value::Null);
-    let pair = "/api/comparar?de=20260310-100000&para=20260310-110000";
+    assert_eq!(f.json("/api/run?id=20260310-110000").await["summary"], serde_json::Value::Null);
+    let pair = "/api/compare?from=20260310-100000&to=20260310-110000";
     assert_eq!(f.get(pair).await, (StatusCode::UNPROCESSABLE_ENTITY, "rodada vazia".into()));
 }
 
@@ -279,7 +281,7 @@ async fn empty_data_and_unknown_routes() {
 async fn every_answer_carries_the_security_headers() {
     let f = fixture(false);
     for (path, host) in
-        [("/", "localhost"), ("/api/teste", "localhost"), ("/api/nada", "localhost"), ("/", "evil.example")]
+        [("/", "localhost"), ("/api/test", "localhost"), ("/api/nothing", "localhost"), ("/", "evil.example")]
     {
         let (_, _, headers) = f.send("GET", path, &[("host", host)]).await;
         assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff", "{path}");
@@ -287,4 +289,51 @@ async fn every_answer_carries_the_security_headers() {
         assert!(csp.starts_with("default-src 'self'; ") && !csp.contains("script-src"), "{path}");
         assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
     }
+}
+
+#[tokio::test]
+async fn an_old_log_answers_like_a_new_one() {
+    let f = fixture(false);
+    let data = &f.app.real.data;
+    std::fs::create_dir_all(data.logs()).unwrap();
+    let logs = [
+        ("20260110-100000", include_str!("../../../core/src/legacy/old.log")),
+        ("20260110-100001", include_str!("../../../core/src/legacy/new.log")),
+    ];
+    for (id, text) in logs {
+        std::fs::write(data.logs().join(testlog::file_name(id)), text).unwrap();
+    }
+    let [old, new] = logs.map(|(id, _)| id);
+    let detail = async |id: &str| {
+        let mut run = f.json(&format!("/api/run?id={id}")).await;
+        run["age"].take();
+        run["summary"]["id"].take();
+        run
+    };
+    let answer = detail(old).await;
+    assert_eq!(answer, detail(new).await);
+    assert_eq!((&answer["summary"]["status"], &answer["samples"][0]["phase"]), (&"done".into(), &"idle".into()));
+    assert_eq!(answer["ending"], "DONE | picos: CPU 73C, GPU 59C 20W");
+    assert_eq!(answer["summary"]["skipped"][0]["phase"], "ram");
+    assert_eq!(answer["summary"]["phases"][5]["load"], "arquivo de 2,0 GB, até 16,0 GB gravados");
+    let both = f.json(&format!("/api/compare?from={old}&to={new}")).await;
+    assert_eq!(both["phases"].as_array().unwrap().len(), 2);
+    assert!(both["phases"][0]["items"].as_array().unwrap().iter().all(|i| i["raw"] == 0.0));
+}
+
+#[tokio::test]
+async fn a_history_waiting_for_the_migration_is_not_shown_as_empty() {
+    let f = fixture(false);
+    let data = &f.app.real.data;
+    // Any file is enough: the panel never opens it.
+    std::fs::write(legacy::database(data), "").unwrap();
+    for path in ["/api/days", "/api/day?date=2026-03-10", "/api/now", "/api/runs"] {
+        let (status, body) = f.get(path).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        assert!(body.starts_with("O histórico está sendo convertido"), "{body}");
+    }
+    assert_eq!(f.json("/api/days?demo=1").await, serde_json::json!([]));
+    assert_eq!(f.json("/api/test").await["openGame"], serde_json::Value::Null);
+    drop(open_writer(&data.database()).unwrap());
+    assert_eq!(f.json("/api/days").await, serde_json::json!([]));
 }

@@ -20,7 +20,7 @@ fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 #[test]
 fn the_same_week_every_time_and_only_inside_demo() {
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    fs::write(a.path().join("historico.db"), "real data").unwrap();
+    fs::write(a.path().join("history.db"), "real data").unwrap();
     let tz = TimeZone::get("America/Sao_Paulo").unwrap();
     let (first, second) = (DataDir::new(a.path()).demo(), DataDir::new(b.path()).demo());
     generate_in(&first, &tz).unwrap();
@@ -31,8 +31,8 @@ fn the_same_week_every_time_and_only_inside_demo() {
     assert!(week == files(second.root()));
     assert_eq!(week.len(), 1 + 1 + 4 + 7, "{:?}", week.keys());
     let outside: Vec<_> = files(a.path()).into_keys().filter(|p| !p.starts_with("demo")).collect();
-    assert_eq!(outside, [PathBuf::from("historico.db")]);
-    assert_eq!(fs::read(a.path().join("historico.db")).unwrap(), b"real data");
+    assert_eq!(outside, [PathBuf::from("history.db")]);
+    assert_eq!(fs::read(a.path().join("history.db")).unwrap(), b"real data");
 }
 
 #[test]
@@ -43,7 +43,7 @@ fn the_week_is_plausible_and_says_it_is_simulated() {
 
     let w: serde_json::Value =
         serde_json::from_slice(&fs::read(demo.weather().join("2026-12-25.json")).unwrap()).unwrap();
-    assert_eq!(w["fonte"], "simulado");
+    assert_eq!(w["source"], "simulated");
     for key in ["time", "temperature_2m", "relative_humidity_2m", "apparent_temperature"] {
         assert_eq!(w["hourly"][key].as_array().unwrap().len(), 24, "{key}");
     }
@@ -54,7 +54,7 @@ fn the_week_is_plausible_and_says_it_is_simulated() {
         let samples: Vec<Vec<&str>> =
             log.lines().filter(|l| l.starts_with("2026")).map(|l| l.split(',').collect()).collect();
         assert_eq!(samples.len(), seconds, "{id}");
-        assert_eq!(log.lines().last().unwrap().starts_with("# CONCLUIDO | simulado"), seconds == 1430);
+        assert_eq!(log.lines().last().unwrap().starts_with("# DONE | simulado"), seconds == 1430);
         assert!(!log.contains(ABORTED));
         for s in samples {
             // A test that crossed a cut-off would have been aborted.
@@ -65,16 +65,16 @@ fn the_week_is_plausible_and_says_it_is_simulated() {
 
     let db = db::open_reader(&demo.database()).unwrap();
     let get = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
-    assert_eq!(get("select count(*) from amostra"), 120);
-    assert_eq!(get("select count(*) from limite_gpu join boot on n=boot"), get("select count(*) from boot"));
-    assert_eq!(get("select count(*) from boot where fim='abrupto'"), 2);
-    assert_eq!(get("select count(*) from boot where id not like 'simulado-%'"), 0);
-    assert_eq!(get("select count(*) from minuto where boot not in (select n from boot)"), 0);
+    assert_eq!(get("select count(*) from sample"), 120);
+    assert_eq!(get("select count(*) from gpu_limit join boot on n=boot"), get("select count(*) from boot"));
+    assert_eq!(get("select count(*) from boot where ending='abrupt'"), 2);
+    assert_eq!(get("select count(*) from boot where id not like 'simulated-%'"), 0);
+    assert_eq!(get("select count(*) from minute where boot not in (select n from boot)"), 0);
     assert_eq!(
-        get("select count(*) from v_minuto where cpu_c not between 20 and 95 or gpu_c not between 20 and 90"),
+        get("select count(*) from v_minute where cpu_c not between 20 and 95 or gpu_c not between 20 and 90"),
         0
     );
-    assert_eq!(get("select count(distinct date(ts,'unixepoch')) from minuto"), 7);
+    assert_eq!(get("select count(distinct date(ts,'unixepoch')) from minute"), 7);
 }
 
 fn testlog_name(id: &str) -> String {

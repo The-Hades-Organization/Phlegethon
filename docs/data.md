@@ -28,10 +28,14 @@ Everything is under `~/.local/share/phlegethon`, or `PHLEGETHON_DATA` if you set
 
 | Path | Holds |
 |---|---|
-| `historico.db` | SQLite, in WAL mode. Each commit is synced to disk, so a freeze loses seconds, not the session |
+| `history.db` | SQLite, in WAL mode. Each commit is synced to disk, so a freeze loses seconds, not the session |
 | `logs/log-YYYYMMDD-HHMMSS.csv` | One file for each load test |
-| `clima/YYYY-MM-DD.json` | Cache of the outdoor temperature |
+| `weather/YYYY-MM-DD.json` | Cache of the outdoor temperature |
 | `demo/` | The simulated week, with the same layout. It never mixes with the real data |
+
+### Data from an earlier version
+
+Builds from before the current names kept the history in `historico.db`. When the collector starts and finds that file, it migrates a copy of it to `history.db`, checks that every row arrived, and keeps the original as `history.before-migration.db`. That needs free space for one more copy. The panel says that the history is being converted until it is ready. Nothing deletes the original: remove it yourself once the panel shows what you expect.
 
 ## How much it takes
 
@@ -74,5 +78,5 @@ enabled = true
 Restart the services after a change:
 
 ```sh
-systemctl --user restart phlegethon-coletor phlegethon
+systemctl --user restart phlegethon-collector phlegethon
 ```

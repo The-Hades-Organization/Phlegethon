@@ -1,18 +1,23 @@
 //! The load-test log: a CSV that survives a power cut, because every line is synced before the next one.
 //!
-//! The words in the file are Portuguese and are part of the format: old logs must stay readable.
+//! The words and the phase names are part of the format. What comes after them is for the person, in Portuguese.
 
 /// The last three columns are missing from the logs older than the RAM and SSD phases.
 pub const HEADER: &str =
-    "hora,fase,cpu_C,nvme_C,gpu_C,gpu_W,gpu_uso,power_brake,apu_W,ram_MB,ssd_lido_kBs,ssd_gravado_kBs";
-/// First word of the last line, `# CONCLUIDO | ...`. A log without one stopped with the machine.
-pub const DONE: &str = "CONCLUIDO";
-pub const ABORTED: &str = "ABORTADO";
-pub const INTERRUPTED: &str = "INTERROMPIDO";
-/// `# <time> PULANDO ram: <reason>`: the phase was not run, and the test went on.
-pub const SKIPPED: &str = "PULANDO";
-/// `# <time> CARGA ram: <how much>`.
-pub const AMOUNT: &str = "CARGA";
+    "time,phase,cpu_C,nvme_C,gpu_C,gpu_W,gpu_use,power_brake,apu_W,ram_MB,ssd_read_kBs,ssd_written_kBs";
+/// First word of the last line, `# DONE | ...`. A log without one stopped with the machine.
+pub const DONE: &str = "DONE";
+pub const ABORTED: &str = "ABORTED";
+pub const INTERRUPTED: &str = "INTERRUPTED";
+/// `# <time> STARTING cpu`, and so on for the other words of an event.
+pub const STARTING: &str = "STARTING";
+pub const RELEASING: &str = "RELEASING";
+pub const APPLYING: &str = "APPLYING";
+pub const END: &str = "END";
+/// `# <time> SKIPPING ram: <reason>`: the phase was not run, and the test went on.
+pub const SKIPPED: &str = "SKIPPING";
+/// `# <time> LOAD ram: <how much>`.
+pub const AMOUNT: &str = "LOAD";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Phase {
@@ -41,16 +46,16 @@ const fn phase(name: &'static str, seconds: u32, cpu: bool, gpu: f32, toggles: b
 
 /// New phases go after the older ones, which keep the same conditions and stay comparable.
 pub const PHASES: [Phase; 10] = [
-    phase("repouso", 30, false, 0.0, false),
+    phase("idle", 30, false, 0.0, false),
     phase("cpu", 120, true, 0.0, false),
-    phase("pausa", 20, false, 0.0, false),
+    phase("pause", 20, false, 0.0, false),
     phase("gpu-50%", 60, false, 0.5, false),
     phase("gpu-100%", 180, false, 1.0, false),
     phase("cpu+gpu", 600, true, 1.0, false),
-    phase("picos", 120, true, 1.0, true),
+    phase("bursts", 120, true, 1.0, true),
     Phase { name: "ram", seconds: 120, ram: true, ..Phase::IDLE },
     Phase { name: "ssd", seconds: 120, ssd: true, ..Phase::IDLE },
-    phase("resfriamento", 60, false, 0.0, false),
+    phase("cooldown", 60, false, 0.0, false),
 ];
 
 /// `20261228-154442` in `log-20261228-154442.csv`.

@@ -68,7 +68,7 @@ fn follow(database: &Path, stop: &Stop) -> anyhow::Result<()> {
 }
 
 fn record(db: &Connection, ts: i64, message: &str) -> rusqlite::Result<()> {
-    db.execute("insert or ignore into evento values(?,'kernel',?)", (ts, message)).map(|_| ())
+    db.execute("insert or ignore into event values(?,'kernel',?)", (ts, message)).map(|_| ())
 }
 
 /// Time and text of a journal entry that matters. A message that is not UTF-8 comes as an array and is skipped.
@@ -101,10 +101,10 @@ mod tests {
         assert_eq!(find(&format!("{long:?}")).unwrap().1.chars().count(), 300);
 
         let dir = tempfile::tempdir().unwrap();
-        let db = db::open_writer(&dir.path().join("historico.db")).unwrap();
+        let db = db::open_writer(&dir.path().join("history.db")).unwrap();
         for _ in 0..2 {
             record(&db, 1, "Oops").unwrap();
         }
-        assert_eq!(db.query_row("select count(*) from evento", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(db.query_row("select count(*) from event", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     }
 }

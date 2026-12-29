@@ -2,12 +2,11 @@
 use anyhow::Context;
 use std::{
     ffi::OsString,
-    fs::{File, TryLockError},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Stdio},
 };
 
-const UNIT: &str = "phlegethon-teste";
+const UNIT: &str = "phlegethon-test";
 
 pub trait Launcher: Send + Sync {
     fn active(&self) -> bool;
@@ -80,12 +79,6 @@ impl Launcher for Systemd {
     }
 }
 
-/// Whether a running test holds the lock, whoever started it.
-pub fn locked(file: &Path) -> bool {
-    // Never creates the file, and releases at once: a test starting right now must find it free.
-    File::open(file).is_ok_and(|f| matches!(f.try_lock_shared(), Err(TryLockError::WouldBlock)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,7 +93,7 @@ mod tests {
         let arguments: Vec<String> = systemd.start_arguments().into_iter().map(|a| a.into_string().unwrap()).collect();
         for expected in [
             "--user",
-            "--unit=phlegethon-teste",
+            "--unit=phlegethon-test",
             "--property=KillSignal=SIGINT",
             "--property=TimeoutStopSec=15",
             "--property=RuntimeMaxSec=1800",
@@ -114,12 +107,12 @@ mod tests {
     /// Takes the lock, writes one line per second and ends on SIGINT, like the load test, but loads nothing.
     const REHEARSAL: &str = r##"#!/bin/bash
 [ "$1" = test ] || exit 9
-exec 9>"$PHLEGETHON_DATA/teste.lock"; flock -n 9 || exit 1
+exec 9>"$PHLEGETHON_DATA/test.lock"; flock -n 9 || exit 1
 mkdir -p "$PHLEGETHON_DATA/logs"; log="$PHLEGETHON_DATA/logs/log-$(date +%Y%m%d-%H%M%S).csv"
-trap 'echo "# INTERROMPIDO pelo usuario | ensaio" >> "$log"; exit 2' INT
-echo hora,fase,cpu_C,nvme_C,gpu_C,gpu_W,gpu_uso,power_brake,apu_W > "$log"
+trap 'echo "# INTERRUPTED pelo usuario | rehearsal" >> "$log"; exit 2' INT
+echo time,phase,cpu_C,nvme_C,gpu_C,gpu_W,gpu_use,power_brake,apu_W > "$log"
 for i in {1..120}; do
-    phase=repouso; [ "$i" -gt 4 ] && phase=cpu
+    phase=idle; [ "$i" -gt 4 ] && phase=cpu
     echo "$(date '+%F %T'),$phase,$((40 + i % 9)),41,42,12.5,3,Not Active,15" >> "$log"; sleep 1
 done
 "##;
@@ -130,7 +123,7 @@ done
     #[ignore = "starts a unit in the systemd of the user"]
     async fn rehearsal_of_start_and_stop() {
         use axum::body::{Body, to_bytes};
-        use phlegethon_core::{config::Config, paths::DataDir};
+        use phlegethon_core::{config::Config, lock, paths::DataDir};
         use std::{fs, os::unix::fs::PermissionsExt, thread::sleep, time::Duration};
         use tower::ServiceExt;
 
@@ -141,45 +134,31 @@ done
         let data = DataDir::new(dir.path().join("some data"));
         fs::create_dir_all(data.root()).unwrap();
         let environment = vec![("PHLEGETHON_DATA", data.root().to_path_buf())];
-        let systemd = Systemd { unit: "phlegethon-ensaio", program, environment };
+        let systemd = Systemd { unit: "phlegethon-rehearsal", program, environment };
         let app = crate::App::new(&data, &Config::default(), true, Box::new(systemd)).unwrap();
         let call = async |method: &str, route: &str| {
             let request = axum::http::Request::builder()
                 .method(method)
-                .uri(format!("/api/teste{route}"))
+                .uri(format!("/api/test{route}"))
                 .header("host", "localhost")
-                .header("x-painel", "1");
+                .header("x-panel", "1");
             let response = crate::router(app.clone()).oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
             let status = response.status().as_u16();
             (status, String::from_utf8(to_bytes(response.into_body(), 9999).await.unwrap().to_vec()).unwrap())
         };
 
-        assert_eq!(call("POST", "/iniciar").await, (200, "{\"ok\":true}".into()));
+        assert_eq!(call("POST", "/start").await, (200, "{\"ok\":true}".into()));
         sleep(Duration::from_secs(2));
         let state: serde_json::Value = serde_json::from_str(&call("GET", "").await.1).unwrap();
-        let second = call("POST", "/iniciar").await;
-        let held = locked(&data.test_lock());
-        let stopped = call("POST", "/parar").await;
+        let second = call("POST", "/start").await;
+        let held = lock::test_running(&data);
+        let stopped = call("POST", "/stop").await;
         // Checked only now, so that a failure does not leave the unit running.
-        assert_eq!((&state["rodando"], &state["fase"]), (&true.into(), &"repouso".into()), "{state}");
+        assert_eq!((&state["running"], &state["phase"]), (&true.into(), &"idle".into()), "{state}");
         assert_eq!((second.0, held, stopped.0), (409, true, 200), "{second:?} {stopped:?}");
-        assert!(!app.launcher.active() && !locked(&data.test_lock()));
+        assert!(!app.launcher.active() && !lock::test_running(&data));
         let log = fs::read_dir(data.logs()).unwrap().next().unwrap().unwrap().path();
-        assert!(fs::read_to_string(log).unwrap().contains("# INTERROMPIDO"));
-        assert_eq!(call("POST", "/parar").await, (409, "Nenhum teste em andamento.".into()));
-    }
-
-    #[test]
-    fn the_lock_tells_a_test_started_anywhere() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("teste.lock");
-        assert!(!locked(&file));
-        assert!(!file.exists());
-        let test = File::create(&file).unwrap();
-        assert!(!locked(&file));
-        test.lock().unwrap();
-        assert!(locked(&file));
-        drop(test);
-        assert!(!locked(&file));
+        assert!(fs::read_to_string(log).unwrap().contains("# INTERRUPTED"));
+        assert_eq!(call("POST", "/stop").await, (409, "Nenhum teste em andamento.".into()));
     }
 }

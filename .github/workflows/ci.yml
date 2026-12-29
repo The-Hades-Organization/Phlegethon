@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Refuse databases, load-test logs and weather caches
         run: |
-          if git ls-files | grep -E '\.db(-shm|-wal)?$|(^|/)log-[0-9]{8}-[0-9]{6}\.csv$|(^|/)clima/'; then
+          if git ls-files | grep -E '\.db(-shm|-wal)?$|(^|/)log-[0-9]{8}-[0-9]{6}\.csv$|(^|/)(weather|clima)/[^/]*\.json$'; then
             echo "::error::the files above hold usage data of a real machine"
             exit 1
           fi

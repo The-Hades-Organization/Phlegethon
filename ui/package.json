@@ -6,14 +6,11 @@
     "dev": "vite",
     "build": "vite build",
     "check": "tsc --noEmit",
-    "test": "bun test --preload ./src/painel/exportar/preparo.ts src"
+    "test": "bun test --preload ./src/panel/export/preload.ts src"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
     "@fontsource-variable/geist": "^6.0.1",
-    "class-variance-authority": "^0.7.1",
-    "cn": "^0.5.2",
-    "gsap": "^3.13.0",
     "jspdf": "4.2.1",
     "jspdf-autotable": "5.0.9",
     "lucide-react": "^1.96.0",
@@ -23,10 +20,10 @@
     "recharts": "3.8.0"
   },
   "overrides": {
-    "canvg": "file:./src/painel/exportar/vazio",
-    "core-js": "file:./src/painel/exportar/vazio",
-    "dompurify": "file:./src/painel/exportar/vazio",
-    "html2canvas": "file:./src/painel/exportar/vazio"
+    "canvg": "file:./src/panel/export/empty",
+    "core-js": "file:./src/panel/export/empty",
+    "dompurify": "file:./src/panel/export/empty",
+    "html2canvas": "file:./src/panel/export/empty"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

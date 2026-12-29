@@ -1,4 +1,4 @@
-//! Local API and panel. Listens on 127.0.0.1 only; answers the contract in `ui/src/lib/tipos.ts`.
+//! Local API and panel. Listens on 127.0.0.1 only; answers the contract in `ui/src/lib/types.ts`.
 mod assets;
 mod days;
 mod http;

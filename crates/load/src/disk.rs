@@ -2,7 +2,10 @@
 //!
 //! The file never has a name (`O_TMPFILE`), so nothing is left behind: the filesystem frees the space when the process
 //! ends for any reason, and after a power cut when it is mounted again.
-use crate::children::exit;
+use crate::{
+    children::exit,
+    memory::{GIB, MIB, ODD},
+};
 use std::{
     ffi::c_int,
     fs::{File, OpenOptions},
@@ -17,8 +20,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MIB: u64 = 1 << 20;
-const GIB: u64 = 1 << 30;
 pub const BLOCK: u64 = MIB;
 /// Size of the file. It is the most space the test ever takes.
 pub const FILE: u64 = 2 * GIB;
@@ -28,7 +29,6 @@ pub const BUDGET: u64 = 16 * GIB;
 const FLOOR: u64 = 5 * GIB;
 const THREADS: u64 = 2;
 const PAGE: usize = 4096;
-const ODD: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// Whether the file fits, leaving 10% of the disk and at least 10 GiB free.
 pub fn fits(total: u64, available: u64) -> bool {

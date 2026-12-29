@@ -30,7 +30,7 @@ body:
     id: got
     attributes:
       label: What happened
-      description: What you got, and the lines around it from `journalctl --user -u phlegethon-coletor -u phlegethon`.
+      description: What you got, and the lines around it from `journalctl --user -u phlegethon-collector -u phlegethon`.
     validations:
       required: true
   - type: textarea
