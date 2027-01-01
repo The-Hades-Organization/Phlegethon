@@ -26,6 +26,8 @@ O Phlegethon guarda o histórico de saúde de um PC com Linux. Ele mede CPU, GPU
   </picture>
 </p>
 
+Se esta ferramenta foi útil para você, considere deixar uma ⭐: ajuda outras pessoas a encontrá-la.
+
 ## O que ele faz
 
 - **Mede o dia todo.** Um serviço de usuário leve faz uma leitura a cada 5 segundos, ou a cada 2 sob carga. Sob carga, cada leitura vai para o disco na hora, então o histórico chega até o momento de um travamento.

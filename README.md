@@ -26,6 +26,8 @@ It is for someone who changed a cooler, cleaned the case or had a freeze in the 
   </picture>
 </p>
 
+If this tool is useful to you, consider leaving a ⭐: it helps other people find it.
+
 ## What it does
 
 - **Records all day.** A small user service takes a reading every 5 seconds, or every 2 under load. Under load each reading goes to disk at once, so the history reaches the moment of a freeze.
